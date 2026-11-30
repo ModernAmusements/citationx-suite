@@ -225,11 +225,29 @@ local function livery_name()
     return nil
 end
 
+-- Folder order of the edited Cessna Citation X_mods install, mirrored here
+-- because acf_livery_path is a byte dataref and cannot be bound safely. Index
+-- 0 is the ACF default; the rest are the sorted liveries/ subfolders.
+local LIVERY_NAMES = {
+    [0] = "DEFAULT",
+    [1] = "BLUE LINES",
+    [2] = "BROWN WAVES",
+    [3] = "CASCADE 3",
+    [4] = "CLASSIC",
+    [5] = "CRIMSON EXECUTIVE",
+    [6] = "INTERFLUG",
+    [7] = "LUFTWAFFE",
+    [8] = "MIDNIGHT GOLD",
+    [9] = "PLAIN WHITE",
+}
+
 local function livery_label_now()
     local name = livery_name()
     if name then return name:upper() end
     local idx = citationx_livery_index or 0
-    if idx and idx >= 0 then return "LIVERY " .. tostring(idx + 1) end
+    if idx and idx >= 0 then
+        return LIVERY_NAMES[idx] or ("LIVERY " .. tostring(idx + 1))
+    end
     return "DEFAULT"
 end
 
@@ -1352,7 +1370,7 @@ function citationx_panel_height()
 end
 
 -- ImGui page helpers. No GL geometry and no hit rectangles: ImGui supplies the
--- click semantics, and the palette comes from CXUI (no orange, no bold faces).
+-- click semantics; CXUI supplies the minimal palette (orange = primary/active).
 local function hub_tab(label, key, w)
     local active = (CONFIG.flow_tab == key)
     if cxui_button(label .. "###hub_tab_" .. key, w, CXUI.row_h,
@@ -1379,7 +1397,7 @@ local function hub_flow_row(f, i, active, w)
     local label = string.format("%d. %s", i, f.label)
     local state = done_all and "DONE" or string.format("%d/%d", marks, #f.steps)
 
-    -- Blue = the visible flow, green = a completed flow, grey/plain otherwise.
+    -- Orange = the visible flow, green = a completed flow, grey/plain otherwise.
     local col = active and CXUI.color.active
         or (done_all and CXUI.color.on or CXUI.color.text)
     local ptext = cxui_push_color("Text", col)
@@ -1404,12 +1422,9 @@ end
 -- shape" the pilot saw). It is now a plain dark ImGui section with green bars;
 -- there is no filled rectangle, no border and no legacy GL call at all.
 local function hub_axis_bar(raw, w)
-    local pushed = false
-    if type(cxui_push_color) == "function" then
-        pushed = cxui_push_color("PlotHistogram", CXUI.color.on)
+    if type(cxui_progress) == "function" then
+        cxui_progress(raw, w, CXUI.color.on)
     end
-    if type(cxui_progress) == "function" then cxui_progress(raw, w) end
-    if pushed then cxui_pop_color(1) end
 end
 
 function citationx_on_build(wnd, x, y)
@@ -1421,10 +1436,10 @@ function citationx_on_build(wnd, x, y)
     local style = cxui_begin_style()
 
     cxui_text("CITATION X")
-    cxui_muted("MASTER SUITE 3.0", "small")
+    cxui_text("MASTER SUITE 3.0", "small", CXUI.color.accent)
     cxui_spacing()
 
-    -- The two hub pages. Active is blue (CXUI.color.active), never orange.
+    -- The two hub pages. Active is the primary neon orange (CXUI.color.active).
     cxui_section("PAGES")
     hub_tab("CONTROL", "control", 104)
     hub_sameline()
@@ -1497,7 +1512,7 @@ function citationx_on_build(wnd, x, y)
     -- The existing 2 s toast state, now shown inline instead of as a GL box.
     if toast_text and tonumber(citationx_sim_time or 0) < toast_until then
         cxui_spacing()
-        cxui_text(toast_text, "small", CXUI.color.muted)
+        cxui_text(toast_text, "small", CXUI.color.accent)
     end
 
     cxui_spacing()

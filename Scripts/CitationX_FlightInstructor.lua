@@ -1690,7 +1690,7 @@ local function fi_build_brief(lesson)
 
     local setup_col = CXUI.color.muted
     if inst_setup_msg:find("^PLACED") then setup_col = CXUI.color.on end
-    if inst_setup_msg:find("^FAILED") then setup_col = CXUI.color.dim end
+    if inst_setup_msg:find("^FAILED") then setup_col = CXUI.color.bad end
     cxui_text("SETUP: " .. inst_setup_msg, "small", setup_col)
     cxui_spacing()
 
@@ -1743,7 +1743,8 @@ local function fi_build_flying(lesson)
             done and "DONE" or "    ", i, c.label),
             "small", done and CXUI.color.on or CXUI.color.dim)
     end
-    cxui_progress(met / #lesson.criteria, FI_BTN_W)
+    cxui_progress(met / #lesson.criteria, FI_BTN_W,
+        met == #lesson.criteria and CXUI.color.on or CXUI.color.accent)
     cxui_spacing()
 
     fi_action("FINISH & GRADE", "fi_finish", FI_ACTION_W, fi_finish,
@@ -1766,24 +1767,25 @@ local function fi_build_debrief(lesson)
         total = total + 1
         if S.met[i] then got = got + 1 end
     end
+    -- Pass / marginal / fail are three distinct states, not three decorations.
     local col = pct >= 70 and CXUI.color.on
-        or (pct >= 50 and CXUI.color.active or CXUI.color.dim)
+        or (pct >= 50 and CXUI.color.warn or CXUI.color.bad)
     cxui_text(string.format("%s   %d OF %d ITEMS", letter, got, total), nil, col)
     local best = inst_progress[lesson.key] or 0
     cxui_muted(string.format("BEST %d%%%s", best,
         (pct >= best) and "   NEW BEST" or ""), "small")
-    cxui_progress(pct / 100, FI_BTN_W)
+    cxui_progress(pct / 100, FI_BTN_W, col)
     fi_divider()
 
     for i, c in ipairs(lesson.criteria) do
         local done = S.met[i]
         cxui_text(string.format("%s  %s",
             done and "PASS" or "MISS", c.label),
-            "small", done and CXUI.color.on or CXUI.color.dim)
+            "small", done and CXUI.color.on or CXUI.color.bad)
     end
 
     cxui_spacing()
-    fi_action("RETRY", "fi_retry", FI_ACTION_W, fi_retry, CXUI.color.on)
+    fi_action("RETRY", "fi_retry", FI_ACTION_W, fi_retry, CXUI.color.accent)
     fi_same_line()
     fi_action("NEXT LESSON", "fi_next", FI_ACTION_W, fi_next)
     fi_same_line()
@@ -1803,7 +1805,7 @@ function fi_on_build(wnd, x, y)
     local style = cxui_begin_style()
 
     cxui_text("CITATION X")
-    cxui_muted("FLIGHT INSTRUCTOR", "small")
+    cxui_text("FLIGHT INSTRUCTOR", "small", CXUI.color.accent)
     fi_divider()
 
     if inst_state == FI_STATE.MENU then

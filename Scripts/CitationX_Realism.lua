@@ -1348,9 +1348,8 @@ local function hud_xwind()
 end
 
 -- ---------------------------------------------------------- GAUGE SPECS ----
--- One spec per measured row: the current value and its scale. The ImGui panel
--- renders the fraction as a neutral progress bar; the old band/limit colours
--- are ignored so no amber or red reaches the screen.
+-- One spec per measured row: the current value, its scale and its state colour.
+-- The ImGui panel tints the bar with that colour (green / amber / red / grey).
 local function gauge_trim()
     local flap = real_flap_rat or 0.0
     local trim = real_elev_trim or 0.0
@@ -1507,15 +1506,12 @@ REAL_HUD_ROWS = {
     },
 }
 
--- Legacy CX status colours never reach ImGui: warn/bad become blue attention,
--- ok/value become green and dim stays grey. No orange, no red, no bold faces.
+-- Translate the legacy CX status tokens into the shared ImGui state palette:
+-- caution is amber, failure is red, idle is grey, everything healthy is green.
 local function real_row_color(col)
-    if col == REAL_STYLE.warn or col == REAL_STYLE.bad then
-        return CXUI.color.active
-    end
-    if col == REAL_STYLE.dim then
-        return CXUI.color.dim
-    end
+    if col == REAL_STYLE.warn then return CXUI.color.warn end
+    if col == REAL_STYLE.bad then return CXUI.color.bad end
+    if col == REAL_STYLE.dim then return CXUI.color.dim end
     return CXUI.color.on
 end
 
@@ -1539,7 +1535,7 @@ function real_on_build(wnd, x, y)
     local style = cxui_begin_style()
 
     cxui_text("CITATION X")
-    cxui_muted("REALISM PACK", "small")
+    cxui_text("REALISM PACK", "small", CXUI.color.accent)
     cxui_spacing()
     if type(imgui.Separator) == "function" then imgui.Separator() end
     cxui_spacing()
@@ -1563,7 +1559,9 @@ function real_on_build(wnd, x, y)
 
         if row.gauge then
             local spec = row.gauge() or {}
-            cxui_progress(hud_frac(spec.at, spec.lo, spec.hi), 300)
+            local gauge_col = spec.color and real_row_color(spec.color)
+                or CXUI.color.on
+            cxui_progress(hud_frac(spec.at, spec.lo, spec.hi), 300, gauge_col)
         end
     end
 

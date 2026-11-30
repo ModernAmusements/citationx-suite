@@ -1,6 +1,43 @@
 # FlyWithLua / Citation X Suite — session context
 
-Last updated: 2026-11-22
+Last updated: 2026-11-30
+
+## 2026-11-30 — session start: minimalist restyle + Luftwaffe livery
+
+Requested, in this order:
+
+1. **Context update first** (this note).
+2. **Restyle every suite panel** to a minimal black-and-white look with **neon orange as
+   the primary accent**. Other colours remain in use only to indicate state (on/off,
+   active, caution, failure) — they are not decoration.
+3. **Add a new Citation X livery called "Luftwaffe"** to the edited aircraft.
+
+Status: complete — see the outcome note immediately below. The 2026-11-22 "no orange"
+decision recorded in the next section is **superseded** by item 2 above; its square-corner
+and regular-font rules are retained.
+
+## 2026-11-30 — outcome: minimal orange-accent panels + Luftwaffe livery
+
+- `Scripts/CitationX_00_ImGuiKit.lua` now owns a minimal black/white/grey palette with neon
+  orange `#FF6A00` (`CXUI.color.accent`) as the **primary** decorative colour. Green is
+  ON/DONE, amber is CAUTION/PENDING, red is FAIL/TRIGGERED and grey is OFF/ABSENT. Section
+  headings, the selected tab/item and primary action buttons use orange; `cxui_status_color()`
+  maps live row states to the new language. `cxui_progress()` accepts a state colour, and
+  `PlotHistogram` was added to the style-colour maps.
+- Every panel builder follows that scheme: hub, realness, cabin, QRH, flight instructor and
+  Control Center. No new telemetry surface or aircraft-system readback was added.
+- The style tests now enforce this palette instead of the old green/blue/no-orange rules:
+  `tests/fwl_imgui_mock.lua`, `tests/smoke_control_center.lua` and the capture harness.
+  Square corners and regular-only font aliases are still asserted.
+- New livery: `Aircraft/Cessna Citation X_mods/liveries/Luftwaffe/`, built from the art in
+  `~/Desktop/LUFTWACHE` (`image.png`, `fusulage.jpg`, `image.svg`). It has 8192² PNG
+  `fuselage.png`, `fuselage_LIT.png`, `engine.png` and 8K normal maps, plus 800×450 selector
+  art and thumbnail. No ACF edit is needed — X-Plane enumerates `liveries/` subfolders.
+  `Luftwaffe` sorts to index 7, so `CitationX_MasterSuite.lua` now mirrors the edited
+  aircraft's folder order in `LIVERY_NAMES` to show the real name in the hub/toast.
+- Validation: `luac -p`, dataref and KPCrew module checks, `probe_load_order.lua`, all
+  ImGui smoke tests and `smoke_panel_geometry.lua` pass. A Developer → Reload Aircraft (or
+  X-Plane restart) is required to load the new textures; Lua reload alone is not enough.
 
 ## 2026-11-22 (later) — every panel converted to ImGui, square corners, no orange
 

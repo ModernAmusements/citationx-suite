@@ -148,24 +148,33 @@ check(#commands == 1 and commands[1] == "CitationXSuite/control_center",
 check(#macros == 1 and macros[1] == "Citation X Control Center: show",
   "show macro is registered", table.concat(macros, ","))
 
--- ImGui packs colours as 0xAABBGGRR. The shared palette must be green/blue/
--- grey only — no orange accent anywhere, and all rounding values must be 0.
+-- ImGui packs colours as 0xAABBGGRR. Since 2026-11-30 the shared palette is
+-- minimal black/white/grey, with neon orange as the primary and green/amber/
+-- red reserved for state. All rounding values must still be 0.
 local function cc_rgb(v)
   return v % 256, math.floor(v / 256) % 256, math.floor(v / 65536) % 256
 end
-local r, g, b = cc_rgb(CXUI.color.on)
-check(g > r and g > b, "ON state pill is green after ABGR packing",
-  string.format("#%02X%02X%02X", r, g, b))
-r, g, b = cc_rgb(CXUI.color.active)
-check(b > r and b > g, "ACTIVE state pill is blue, not orange",
-  string.format("#%02X%02X%02X", r, g, b))
-for _, key in ipairs({ "window", "surface", "text", "muted", "dim",
+for _, key in ipairs({ "window", "surface", "surface2", "text", "muted", "dim",
                        "button", "hover", "pressed", "separator", "track" }) do
   local rr, gg, bb = cc_rgb(CXUI.color[key])
   check(math.max(rr, gg, bb) - math.min(rr, gg, bb) <= 8,
     "palette entry is neutral grey: " .. key,
     string.format("#%02X%02X%02X", rr, gg, bb))
 end
+local r, g, b = cc_rgb(CXUI.color.accent)
+check(r >= 250 and g >= 60 and g <= 150 and b <= 20,
+  "primary accent is neon orange after ABGR packing",
+  string.format("#%02X%02X%02X", r, g, b))
+check(CXUI.color.active == CXUI.color.accent, "ACTIVE uses the orange primary")
+r, g, b = cc_rgb(CXUI.color.on)
+check(g > r and g > b, "ON state pill is green",
+  string.format("#%02X%02X%02X", r, g, b))
+r, g, b = cc_rgb(CXUI.color.warn)
+check(r > 200 and g > 150 and b < 80, "CAUTION state is amber",
+  string.format("#%02X%02X%02X", r, g, b))
+r, g, b = cc_rgb(CXUI.color.bad)
+check(r > 200 and g < 100 and b < 100, "FAIL state is red",
+  string.format("#%02X%02X%02X", r, g, b))
 
 -- --------------------------------------------------- module registry stub ----
 local panel_state = {

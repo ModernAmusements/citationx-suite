@@ -3,8 +3,8 @@
 
   Loaded with dofile() by the ImGui panel smoke tests. Sets up the globals a
   FlyWithLua script expects, records every ImGui call, and offers small helpers
-  for driving a builder and asserting the Apple-style rules (square corners,
-  regular fonts only, no orange, balanced stacks).
+  for driving a builder and asserting the style rules (square corners, regular
+  fonts only, neutral palette with a neon-orange primary, balanced stacks).
 
   Usage:
     local M = dofile("tests/fwl_imgui_mock.lua")
@@ -119,6 +119,7 @@ function M.setup(opts)
         Text = 0, TextDisabled = 1, WindowBg = 2, ChildBg = 3, PopupBg = 4,
         Border = 5, FrameBg = 7, FrameBgHovered = 8, FrameBgActive = 9,
         Button = 21, ButtonHovered = 22, ButtonActive = 23, Separator = 27,
+        PlotHistogram = 40,
       },
       StyleVar = {
         WindowPadding = 2, WindowRounding = 3, ChildRounding = 7,
@@ -253,6 +254,9 @@ function M.check_stacks_balanced()
     M.push_font .. " push / " .. M.pop_font .. " pop")
 end
 
+-- Style contract since 2026-11-30: black/white/grey surfaces, neon orange as
+-- the primary accent, and green/amber/red reserved for state. Square corners
+-- and regular-only fonts from the 2026-11-22 pass are unchanged.
 function M.check_apple_style()
   for _, id in ipairs({ 3, 7, 12, 17, 18, 21 }) do
     M.check(M.vars[id] == 0, "square corners: style var " .. id .. " is 0",
@@ -262,11 +266,39 @@ function M.check_apple_style()
     M.check(alias == "CCBody" or alias == "CCSmall",
       "regular font alias only: " .. tostring(alias), tostring(alias))
   end
+
+  local pal = (type(CXUI) == "table" and CXUI.color) or {}
+  for _, key in ipairs({ "window", "surface", "surface2", "text", "muted",
+                         "dim", "button", "hover", "pressed", "separator",
+                         "track" }) do
+    local col = pal[key]
+    if col ~= nil then
+      local r, g, b = M.rgb(col)
+      M.check(math.max(r, g, b) - math.min(r, g, b) <= 8,
+        "minimal palette entry is neutral grey: " .. key,
+        string.format("#%02X%02X%02X", r, g, b))
+    end
+  end
+  local r, g, b = M.rgb(pal.accent or 0)
+  M.check(r >= 250 and g >= 60 and g <= 150 and b <= 20,
+    "primary accent is neon orange", string.format("#%02X%02X%02X", r, g, b))
+  r, g, b = M.rgb(pal.on or 0)
+  M.check(g > r and g > b, "ON state is green", string.format("#%02X%02X%02X", r, g, b))
+  r, g, b = M.rgb(pal.warn or 0)
+  M.check(r > 200 and g > 150 and b < 80, "CAUTION state is amber",
+    string.format("#%02X%02X%02X", r, g, b))
+  r, g, b = M.rgb(pal.bad or 0)
+  M.check(r > 200 and g < 100 and b < 100, "FAIL state is red",
+    string.format("#%02X%02X%02X", r, g, b))
+  M.check(pal.active == pal.accent, "ACTIVE uses the orange primary",
+    tostring(pal.active))
+
+  local allowed = {}
+  for _, col in pairs(pal) do allowed[col] = true end
   for id, col in pairs(M.colors) do
-    local r, g, b = M.rgb(col)
-    M.check(not (r > 180 and g > 80 and g < 190 and b < 80),
-      "no orange pushed on colour " .. tostring(id),
-      string.format("#%02X%02X%02X", r, g, b))
+    M.check(allowed[col] == true,
+      "pushed colour comes from the shared palette: " .. tostring(id),
+      string.format("#%02X%02X%02X", M.rgb(col)))
   end
 end
 

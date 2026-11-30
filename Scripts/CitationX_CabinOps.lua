@@ -357,7 +357,7 @@ function cab_on_build(wnd, x, y)
     local style = cxui_begin_style()
 
     cxui_text("CABIN / GROUND")
-    cxui_muted(PHASE_NAME[phase + 1], "small")
+    cxui_text(PHASE_NAME[phase + 1], "small", CXUI.color.accent)
     cxui_spacing()
 
     -- passenger progress, now an ImGui ProgressBar
@@ -372,7 +372,11 @@ function cab_on_build(wnd, x, y)
             math.floor(100 * pax_boarded / CAB_CONFIG.pax_total + 0.5)),
             "small", CXUI.color.muted)
     end
-    cxui_progress(pax_boarded / CAB_CONFIG.pax_total, 300)
+    -- Grey before boarding, orange while boarding, green once all are aboard.
+    local board_col = CXUI.color.muted
+    if phase == PHASE_DEPARTED then board_col = CXUI.color.on
+    elseif phase ~= PHASE_PREP then board_col = CXUI.color.accent end
+    cxui_progress(pax_boarded / CAB_CONFIG.pax_total, 300, board_col)
     cxui_spacing()
 
     cxui_section("ACTIONS")

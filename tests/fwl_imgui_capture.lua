@@ -44,6 +44,7 @@ imgui = {
       Text = 0, TextDisabled = 1, WindowBg = 2, ChildBg = 3, PopupBg = 4,
       Border = 5, FrameBg = 7, FrameBgHovered = 8, FrameBgActive = 9,
       Button = 21, ButtonHovered = 22, ButtonActive = 23, Separator = 27,
+      PlotHistogram = 40,
     },
     StyleVar = {
       WindowPadding = 2, WindowRounding = 3, ChildRounding = 7,

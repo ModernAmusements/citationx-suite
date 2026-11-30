@@ -586,12 +586,12 @@ function qrh_on_build(wnd, x, y)
     local w = 380
 
     cxui_text("CITATION X")
-    cxui_muted("QRH TRAINER", "small")
+    cxui_text("QRH TRAINER", "small", CXUI.color.accent)
     cxui_spacing()
     if type(imgui.Separator) == "function" then imgui.Separator() end
     cxui_spacing()
 
-    -- One button per scenario; the active one is BLUE, never orange/red.
+    -- One button per scenario; the active one carries the primary neon orange.
     -- Clicking is the old "select / inject" action (qrh_inject clears first).
     cxui_section("SCENARIOS")
     for _, sc in ipairs(SCENARIOS) do
@@ -633,7 +633,8 @@ function qrh_on_build(wnd, x, y)
         if proc_done then
             cxui_text("PROCEDURE COMPLETE", "small", CXUI.color.on)
         else
-            cxui_muted("Fly the switches - steps self-check.", "small")
+            cxui_text("Fly the switches - steps self-check.", "small",
+                CXUI.color.warn)
         end
 
         cxui_spacing()

@@ -107,7 +107,7 @@ function cc_on_build(wnd, x, y)
     local style = cxui_begin_style()
 
     cxui_text("CITATION X")
-    cxui_muted("CONTROL CENTER", "small")
+    cxui_text("CONTROL CENTER", "small", CXUI.color.accent)
     cxui_spacing()
     if type(imgui.Separator) == "function" then imgui.Separator() end
     cxui_spacing()

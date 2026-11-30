@@ -3,13 +3,18 @@
 --  X-Plane 12  |  FlyWithLua NG+ 2.8+ (ImGui floating windows)
 -- ----------------------------------------------------------------------------
 --  Loads after CitationX_00_Core.lua and before every panel. Owns the single
---  copy of the Apple-like ImGui palette and the small set of primitives the
+--  copy of the minimal ImGui palette and the small set of primitives the
 --  Control Center and the converted panels share.
 --
---  Visual rules (2026-11-22 request):
+--  Visual rules (2026-11-30 request — supersedes the 2026-11-22 "no orange"
+--  palette; square corners and regular fonts from that pass are kept):
+--    * Minimal black and white: black field, white ink, grey hairlines.
+--    * Neon orange #FF6A00 is the PRIMARY accent — section headers, primary
+--      buttons, the selected/active item. It is the only decorative colour.
+--    * Every other colour is a state: green ON/DONE, amber CAUTION/PENDING,
+--      red FAIL/TRIGGERED, grey OFF/ABSENT.
 --    * Neo Grotesque REGULAR only — no bold faces, no title/heading aliases.
 --    * Square corners — FrameRounding / WindowRounding / ChildRounding = 0.
---    * No orange anywhere — green means ON, blue means ACTIVE, grey means off.
 --    * Colours are ImGui's 0xAABBGGRR (FlyWithLua demo: 0xFF0000FF = red).
 --
 --  Prefix: CXUI / cxui_*. No datarefs, commands, windows or callbacks here, so
@@ -19,19 +24,24 @@
 
 CXUI = {
     color = {
-        window    = 0xFF1E1C1C,  -- #1C1C1E window field
-        surface   = 0xFF2E2C2C,  -- #2C2C2E grouped row / button
-        surface2  = 0xFF262424,  -- #242426 alternating row
-        text      = 0xFFF7F5F5,  -- #F5F5F7 primary ink
-        muted     = 0xFFA6A1A1,  -- #A1A1A6 secondary ink
-        dim       = 0xFF7C7C80,  -- #7C7C80 tertiary ink
-        on        = 0xFF58D130,  -- #30D158 iOS green
-        active    = 0xFFFF840A,  -- #0A84FF iOS blue (ACTIVE / selected)
-        button    = 0xFF2E2C2C,  -- #2C2C2E
-        hover     = 0xFF3C3A3A,  -- #3A3A3C
-        pressed   = 0xFF4A4848,  -- #48484A
-        separator = 0xFF3C3A3A,  -- #3A3A3C hairline
-        track     = 0xFF3A3A3C,  -- #3A3A3C gauge trough
+        -- Neutral surfaces: black field, white ink, greys in between.
+        window    = 0xFF000000,  -- #000000 window field
+        surface   = 0xFF111111,  -- #111111 grouped row / button
+        surface2  = 0xFF1A1A1A,  -- #1A1A1A alternating row
+        text      = 0xFFFFFFFF,  -- #FFFFFF primary ink
+        muted     = 0xFFB8B8B8,  -- #B8B8B8 secondary ink
+        dim       = 0xFF6E6E6E,  -- #6E6E6E tertiary ink
+        button    = 0xFF111111,  -- #111111
+        hover     = 0xFF222222,  -- #222222
+        pressed   = 0xFF2E2E2E,  -- #2E2E2E
+        separator = 0xFF333333,  -- #333333 hairline
+        track     = 0xFF262626,  -- #262626 gauge trough
+        -- Neon orange is the primary accent; the rest are states only.
+        accent    = 0xFF006AFF,  -- #FF6A00 primary / selected / active
+        on        = 0xFF58D130,  -- #30D158 state: ON / DONE / OK
+        active    = 0xFF006AFF,  -- #FF6A00 state: ACTIVE / ARMED (primary)
+        warn      = 0xFF00CCFF,  -- #FFCC00 state: CAUTION / PENDING
+        bad       = 0xFF303BFF,  -- #FF3B30 state: FAIL / TRIGGERED
     },
 
     -- Both aliases point at the regular .ttf in Custom_Fonts. There is no bold
@@ -51,6 +61,7 @@ local COLOR_FALLBACK = {
     Text = 0, TextDisabled = 1, WindowBg = 2, ChildBg = 3, PopupBg = 4,
     Border = 5, FrameBg = 7, FrameBgHovered = 8, FrameBgActive = 9,
     Button = 21, ButtonHovered = 22, ButtonActive = 23, Separator = 27,
+    PlotHistogram = 40,
 }
 local VAR_FALLBACK = {
     WindowPadding = 2, WindowRounding = 3, ChildRounding = 7,
@@ -148,12 +159,23 @@ function cxui_muted(text, kind)
     cxui_text(text, kind, CXUI.color.muted)
 end
 
--- Map the suite's live state strings to the neutral palette. There is no
--- amber/orange branch: absent or inactive states are simply grey.
+-- State language for every row pill in the suite: green is on/done, orange
+-- is the primary active state, amber is caution, red is failure and grey is
+-- off/absent. Decorative text never uses these colours.
 function cxui_status_color(state)
-    if state == "ON" or state == "ACTIVE" or state == "ARMED"
-       or state == "REC" or state == "SHOWN" or state == "DONE" then
+    if state == "ON" or state == "SHOWN" or state == "DONE" or state == "OK" then
         return CXUI.color.on
+    end
+    if state == "ACTIVE" or state == "ARMED" or state == "REC"
+       or state == "OPEN" or state == "MENU" then
+        return CXUI.color.accent
+    end
+    if state == "TRIGGERED" or state == "FAIL" or state == "BAD" then
+        return CXUI.color.bad
+    end
+    if state == "WARN" or state == "CAUTION" or state == "PENDING"
+       or state == "UNSTABLE" then
+        return CXUI.color.warn
     end
     if state == "OFF" or state == "HIDDEN" or state == "IDLE" then
         return CXUI.color.muted
@@ -185,8 +207,9 @@ function cxui_row(label, state, id, w, label_w, state_w)
     return clicked
 end
 
+-- Section headings carry the primary neon orange; the hairline stays grey.
 function cxui_section(label)
-    cxui_muted(label, "small")
+    cxui_text(label, "small", CXUI.color.accent)
     if type(imgui.Separator) == "function" then imgui.Separator() end
     cxui_spacing()
 end
@@ -195,10 +218,14 @@ function cxui_spacing()
     if type(imgui.Spacing) == "function" then imgui.Spacing() end
 end
 
-function cxui_progress(fraction, w)
+-- The optional colour lets a gauge report its own state (green/amber/red)
+-- without a second writable dataref; the stack is balanced by construction.
+function cxui_progress(fraction, w, col)
     if type(imgui.ProgressBar) ~= "function" then return end
     local f = math.max(0, math.min(1, tonumber(fraction) or 0))
+    local pushed = col and cxui_push_color("PlotHistogram", col) or false
     imgui.ProgressBar(f, w or 240, 14, "")
+    cxui_pop_color(pushed and 1 or 0)
 end
 
 -- ----------------------------------------------------------- WINDOW STYLE ----
