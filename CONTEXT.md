@@ -1,6 +1,75 @@
 # FlyWithLua / Citation X Suite — session context
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
+
+## 2026-12-01 — Luftwaffe livery rebuilt from scratch (the 2026-11-30 one was broken)
+
+The livery shipped on 2026-11-30 was wrong in-sim: **upside down, decals missing, and
+not actually 8K**. All three complaints were real and had one root cause.
+
+### What went wrong
+
+`~/Desktop/LUFTWACHE/image.png` (8192², 15.9 MB) is **not** a Citation X texture atlas.
+It is a paint-kit *preview*: a 1024² render (`image.svg` is 1024²) upscaled 8x. The
+previous session pasted it 1:1 into `objects/fuselage_wing/fuselage.png`. Consequences:
+
+- **Upside down / mirrored.** The Citation X atlas authors one fuselage side mirrored, and
+  the preview's fuselage bands sit at a different vertical offset than this airframe's
+  islands. Pasted raw, the cheatline landed *on* the window line, `LUFTWAFFE` fell below
+  the windows and read backwards on one side, and the flag rode over the roof.
+- **Decals missing.** Text and crosses were drawn for the preview's own layout, so they
+  landed on UV areas the model never samples (or were cut by window/door islands).
+- **Not 8K.** The delivered PNG was a heavily smoothed upscale of a 1024² image — visibly
+  mushy at 1:1 next to the stock texture, and its 8K "normal maps" were invented.
+
+Confirmed by rasterising `objects/fuselage_wing/fuselage.obj` offline against both textures
+and comparing the projected side views; the stock livery renders correctly, the 11-30
+Luftwaffe does not.
+
+### How it was rebuilt
+
+1. **Clean plate = real 8K.** `liveries/plain white/objects/fuselage_wing/fuselage.dds` and
+   `.../engine/engine.dds` are genuine 8192² unmarked Laminar textures (same UV layout, all
+   panel lines, rivets, windows and door intact). They are the base — not the preview art.
+2. **Projection painting.** The design is drawn in *view space* (2D side views at 2048x760),
+   then baked into the atlas by rasterising the model, reading each view pixel's `(u,v)` and
+   splatting the design there. This makes mirroring, band offsets and island quirks
+   irrelevant — whatever is drawn on the side view lands exactly there on the model.
+3. **Right-side island is authored mirrored**, so its artwork is generated mirrored (polygons
+   `x -> 2048-x`) while the lettering is re-drawn upright at the mirrored anchor.
+4. **Scheme:** black/red/gold cheatline nose to tail just under the window line; `LUFTWAFFE`
+   under the forward cheatline (the rear fuselage is unusable — the engine nacelle and wing
+   root occlude it in 3D); `GAF 01` on the nose; German flag fin flash; Balkenkreuz on both
+   fin sides.
+5. **Icon is a real 3D render** (800x450 + 174x107 thumb) from the model and textures, not a
+   crop of the atlas — the old icon showed a random piece of fuselage.
+6. **Normals are not shipped.** `fuselage_NRM.png` / `engine_NRM.png` were deleted from the
+   livery folder so X-Plane falls back to the aircraft's genuine 8K normal maps. Shipping
+   `fuselage_LIT.png` (the plain-white 8K lights map) keeps the nav/logo lights.
+
+### Files
+
+```
+liveries/Luftwaffe/objects/fuselage_wing/fuselage.png      8192²  (clean 8K plate + design)
+liveries/Luftwaffe/objects/fuselage_wing/fuselage_LIT.png  8192²
+liveries/Luftwaffe/objects/engine/engine.png               8192²
+liveries/Luftwaffe/Cessna_CitationX_icon11.png             800x450
+liveries/Luftwaffe/Cessna_CitationX_icon11_thumb.png       174x107
+```
+
+Folder name is unchanged, so `Luftwaffe` still sorts to index 7 and the `LIVERY_NAMES` map
+in `CitationX_MasterSuite.lua` needs no edit. Nothing in the Lua suite changed.
+
+**Needs Developer → Reload Aircraft** (or an X-Plane restart); a Lua reload alone does not
+re-read textures.
+
+### Not done yet
+
+- Wing-surface Balkenkreuz. The wing UV islands miniaturise wildly across the span (0.046
+  to 0.203 uv per metre), so a texture-space cross comes out distorted; doing it properly
+  needs a per-wing projection bake with the wing objs as the UV source.
+- No "GAF" on the engine nacelles for the same reason — `engine.obj` was not fitted with a
+  projection map.
 
 ## 2026-11-30 — session start: minimalist restyle + Luftwaffe livery
 
