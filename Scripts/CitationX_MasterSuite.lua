@@ -1035,6 +1035,22 @@ local function maybe_start_emergency()
     end
 end
 
+-- ---------------------------------------------------------------- HUD -----
+-- X-Plane's own Head-Up Display overlay. The dataref and the command both ship
+-- with the sim, so this cannot be a bad binding; a HUD add-on (I-HUD2) drives
+-- the same switch.
+dataref("citationx_hud_on", "sim/cockpit/electrical/HUD_on", "writable")
+
+function citationx_hud_toggle()
+    command_once("sim/HUD/power_toggle")
+    toast_state("HEAD-UP DISPLAY", (tonumber(citationx_hud_on) or 0) > 0)
+end
+
+function citationx_hud_set(on)
+    citationx_hud_on = (on == true) and 1 or 0
+    toast_state("HEAD-UP DISPLAY", on == true)
+end
+
 -- -------------------------------------------------------- SUITE CONTROL -----
 function citationx_set_status(on)
     CONFIG.status_enabled = (on == true)
@@ -1541,18 +1557,18 @@ function citationx_on_build(wnd, x, y)
         cxui_text(toast_text, "small", CXUI.color.accent)
     end
 
-    -- HUD control: the realism HUD has its own module row, but a pilot looking
-    -- for "the HUD" should not have to know it is filed under REALISM. This is
-    -- the same real_set_hud() switch, shown with its live state.
+    -- Head-Up Display: X-Plane's HUD overlay (sim/HUD/power_toggle). This is
+    -- the switch a Head-Up Display add-on such as I-HUD2 hooks as well; the
+    -- suite only sends the stock command and reads the stock power dataref.
     cxui_spacing()
-    cxui_section("HUD")
-    local hud_on = (type(REAL_CONFIG) == "table") and REAL_CONFIG.hud_enabled
-    cxui_text(hud_on and "REALISM HUD: ON" or "REALISM HUD: OFF", "small",
+    cxui_section("HEAD-UP DISPLAY")
+    local hud_on = (tonumber(citationx_hud_on) or 0) > 0
+    cxui_text(hud_on and "HUD: ON" or "HUD: OFF", "small",
               hud_on and CXUI.color.on or CXUI.color.dim)
     hub_sameline()
     if cxui_button(hud_on and "HIDE###hub_hud" or "SHOW###hub_hud", 110,
             CXUI.row_h) then
-        if type(real_set_hud) == "function" then real_set_hud(not hud_on) end
+        citationx_hud_toggle()
     end
 
     cxui_spacing()
@@ -1660,6 +1676,10 @@ create_command("CitationXSuite/test_emergency",
 create_command("CitationXSuite/status_report",
     "CitationX Suite: write the active-system report to Log.txt",
     "citationx_status_report()", "", "")
+create_command("CitationXSuite/hud_toggle",
+    "CitationX Suite: toggle the Head-Up Display",
+    "citationx_hud_toggle()", "", "")
+add_macro("CitationX Suite: Head-Up Display", "citationx_hud_toggle()")
 
 -- FLOWS page: every control is a real command and a macro. Nothing is bound to
 -- a key or a controller button by the suite itself.

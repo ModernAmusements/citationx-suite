@@ -364,15 +364,14 @@ class Builder:
     def build_interior(self):
         """Grey military cabin: the airframe's current interior, desaturated to
         slate, darkened and given a low-frequency grime pass so it reads used."""
-        parts = (("cabin/cabin.dds", "cabin/cabin.png"),
-                 ("cockpit_overall/cockpit.dds", "cockpit_overall/cockpit.png"),
-                 ("cockpit_seat/cockpit_seat.dds", "cockpit_seat/cockpit_seat.png"))
+        parts = (("cabin/cabin", "cabin/cabin.dds"),
+                 ("cockpit_overall/cockpit", "cockpit_overall/cockpit.dds"),
+                 ("cockpit_seat/cockpit_seat", "cockpit_seat/cockpit_seat.dds"))
         dst_root = os.path.join(self.livery, "objects")
         for src_rel, dst_rel in parts:
-            src = os.path.join(self.aircraft, "objects", src_rel)
+            src = os.path.join(self.aircraft, "objects", src_rel + ".dds")
             if not os.path.exists(src):
-                src = os.path.join(self.aircraft, "objects",
-                                   dst_rel.replace(".png", ".dds"))
+                src = os.path.join(self.aircraft, "objects", src_rel + ".png")
             if not os.path.exists(src):
                 print("  skip interior (missing)", src_rel)
                 continue
@@ -384,7 +383,11 @@ class Builder:
                         "(", "+clone", "-attenuate", "1.1", "+noise", "Gaussian",
                         "-blur", "0x1.6", "-auto-level", "+level", "84%,100%", ")",
                         "-compose", "multiply", "-composite",
-                        "-depth", "8", "-define", "png:color-type=2", dst)
+                        "-depth", "8", "-define", "dds:compression=dxt5", dst)
+            # a stale .png next to it would be shadowed by the .dds anyway
+            stale = os.path.splitext(dst)[0] + ".png"
+            if os.path.exists(stale):
+                os.remove(stale)
             print("  interior", dst_rel)
 
     def icon(self):
