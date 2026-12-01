@@ -28,12 +28,30 @@ logo lights work; cabin windows stay dark, exactly like the stock aircraft's own
 of `luac -p Scripts/*.lua` and `probe_load_order.lua` still reports 152 dataref bindings,
 0 load failures, 0 binding problems.
 
-**Gap to be aware of:** the livery tooling was written ad hoc in the session temp directory
-and is **not in the repo**. Re-running the pipeline means rewriting it — the method is
-described precisely in the 2026-12-01 section below (projection painting, per-object views,
-splat radius, the depth-sign conventions), which is enough to rebuild it, but there is no
-`tools/` script to run. If the livery needs another pass next session, consider committing
-the rasteriser under `tools/` first.
+**Tooling is now in the repo.** The ad-hoc scripts that built this livery were cleaned up and
+committed as two standalone tools, verified to reproduce the installed textures bit for bit
+(RMSE 0 against the ad-hoc bakes):
+
+```
+tools/livery_bake.py     project-paint a design layer into the atlas
+tools/livery_render.py   render the aircraft (or the 800x450 icon) from OBJ + textures
+```
+
+Re-baking the wings is now one command:
+
+```sh
+./tools/livery_bake.py -o /tmp/wings.png --res 4096 --splat 11 \
+  --view "top:$A/objects/fuselage_wing/wing_L.obj:/tmp/wl_u.png" \
+  --view "bottom:$A/objects/fuselage_wing/wing_L.obj:/tmp/wl_l.png" \
+  --view "top:$A/objects/fuselage_wing/wing_R.obj:/tmp/wr_u.png" \
+  --view "bottom:$A/objects/fuselage_wing/wing_R.obj:/tmp/wr_l.png"
+magick plate.png /tmp/wings.png -compose over -composite fuselage.png
+```
+
+and `--frame MODE:OBJ --at x,y,z` answers "where does this point on the model land in the
+view?", which is how every decal position was derived. Both tools document the depth-test
+conventions at the top of the file; `livery_render.py` resolves textures livery-first with
+PNG/DDS fallback and renders gear, wings and nacelles into one z-buffer.
 
 Commits: `d061408` (rebuild + method), `a97889b` (wing/nacelle decals + rasteriser bugs).
 Both pushed to `origin main`.
