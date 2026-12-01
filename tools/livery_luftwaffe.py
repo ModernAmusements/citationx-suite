@@ -59,6 +59,7 @@ BLACK = "#111111"
 RED = "#BE0803"
 GOLD = "#E4A216"
 STENCIL = "#23262a"
+GREY_LEVEL = "0.56"        # 214-ish white base * 0.56 ~ #798084 medium military grey
 CROSS_SIZE = 0.95          # wing cross, metres
 CROSS_SPAN = 6.90          # |x| station of the wing cross
 CROSS_CHORD = 13.55        # z of the wing cross (local mid chord)
@@ -197,9 +198,14 @@ class Builder:
             src = self.plain(rel)
             if not os.path.exists(src):
                 raise SystemExit("missing clean plate: %s" % src)
-            self.magick(src, "-modulate", "100,0,100", "-fill", "#c3c8cc",
-                        "-colorize", "6%", "-evaluate", "multiply", "0.78",
-                        "-depth", "8", os.path.join(self.plate, out))
+            # -alpha off first: the stock DXT5 plates carry an alpha channel and
+            # -evaluate multiply hits *every* channel, including alpha. Leaving it
+            # on ships a 78 %-opaque texture, which X-Plane blends against the
+            # cabin - the aircraft reads white and see-through.
+            self.magick(src, "-alpha", "off", "-modulate", "100,0,100",
+                        "-fill", "#c3c8cc", "-colorize", "6%",
+                        "-evaluate", "multiply", GREY_LEVEL, "-depth", "8",
+                        "-define", "png:color-type=2", os.path.join(self.plate, out))
             print("  plate", out)
 
     # -- 3. design layers ----------------------------------------------------
@@ -283,6 +289,19 @@ class Builder:
             print("  design eng_%s" % mode)
 
     # -- 4. bake -------------------------------------------------------------
+    def composite(self):
+        tmp = self.plate
+        self.magick(os.path.join(tmp, "fus_grey.png"),
+                    os.path.join(tmp, "bake_sides.png"), "-compose", "over", "-composite",
+                    os.path.join(tmp, "bake_wings.png"), "-compose", "over", "-composite",
+                    "-alpha", "off", "-define", "png:color-type=2",
+                    os.path.join(tmp, "fuselage.png"))
+        self.magick(os.path.join(tmp, "eng_grey.png"),
+                    os.path.join(tmp, "bake_eng.png"), "-compose", "over", "-composite",
+                    "-alpha", "off", "-define", "png:color-type=2",
+                    os.path.join(tmp, "engine.png"))
+        print("  composited fuselage.png + engine.png")
+
     def bake_all(self):
         tmp = self.plate
         fus = os.path.join(tmp, "bake_sides.png")
@@ -304,11 +323,7 @@ class Builder:
               for mode in ("left", "right")],
              eng, self.res, 5)
 
-        self.magick(os.path.join(tmp, "fus_grey.png"), fus, "-compose", "over",
-                    "-composite", wings, "-compose", "over", "-composite",
-                    os.path.join(tmp, "fuselage.png"))
-        self.magick(os.path.join(tmp, "eng_grey.png"), eng, "-compose", "over",
-                    "-composite", os.path.join(tmp, "engine.png"))
+        self.composite()
 
     # -- 5. install ----------------------------------------------------------
     def install(self):
@@ -413,7 +428,8 @@ def main(argv=None):
                     help="intermediate files (design layers, stamps, bakes)")
     ap.add_argument("--res", type=int, default=8192, help="atlas resolution")
     ap.add_argument("--stage", default="all",
-                    choices=["all", "stamps", "plate", "design", "bake", "install", "icon"])
+                    choices=["all", "stamps", "plate", "design", "bake", "composite",
+                             "install", "icon"])
     args = ap.parse_args(argv)
 
     b = Builder(args)
@@ -425,6 +441,8 @@ def main(argv=None):
         b.build_designs()
     if args.stage in ("all", "bake"):
         b.bake_all()
+    if args.stage == "composite":
+        b.composite()
     if args.stage in ("all", "install"):
         b.install()
     if args.stage in ("all", "icon"):
