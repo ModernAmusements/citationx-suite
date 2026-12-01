@@ -63,13 +63,40 @@ in `CitationX_MasterSuite.lua` needs no edit. Nothing in the Lua suite changed.
 **Needs Developer → Reload Aircraft** (or an X-Plane restart); a Lua reload alone does not
 re-read textures.
 
-### Not done yet
+### Wing and nacelle decals — projection bake per object
 
-- Wing-surface Balkenkreuz. The wing UV islands miniaturise wildly across the span (0.046
-  to 0.203 uv per metre), so a texture-space cross comes out distorted; doing it properly
-  needs a per-wing projection bake with the wing objs as the UV source.
-- No "GAF" on the engine nacelles for the same reason — `engine.obj` was not fitted with a
-  projection map.
+The wing islands scale between 0.046 and 0.203 uv per metre across the span, so drawing a
+cross straight into the atlas came out squashed. Instead the same projection painter is run
+**per object**: `wing_L.obj` / `wing_R.obj` are rasterised from `top` and `bottom`, and
+`engine.obj` from `left` and `right`, so each surface gets its own design layer.
+
+- **Wing crosses** sit at 69 % span (|x| 7.26 m, z 14.0 m), 0.80 m across, on both the upper
+  and lower surfaces of both wings. The anchor is found by picking the median-chord triangle
+  whose centroid is nearest the target span, then converting that 3D point to view pixels with
+  the same frame the bake uses — so no guessed texture coordinates.
+- **`✠ GAF`** on the outboard face of both nacelles at x ±1.47 m, z 14.86 m, y 1.33 m,
+  0.30 m cross and 0.24 m letters, mirrored per side by drawing in each side view.
+- Splat radius matters here: the wings are oversampled ~8x in texture space, so the fuselage
+  bake's `SPLAT=3` leaves holes. Wing and nacelle bakes use `SPLAT=11`.
+
+### Two rasteriser bugs found while doing this (both would silently mirror a bake)
+
+1. **Side-view depth sign was inverted.** `right` used `-x` and `left` used `+x` as depth, so
+   each "side" view actually showed the *opposite* side — a mirrored image with the nose in
+   the right place. This is what made the first rebuild's titles read backwards on the model
+   even though the flat views looked perfect. Correct: `right` → `+x`, `left` → `-x`.
+2. **Top/bottom depth sign was inverted and `view_uv` dropped the mode.** `top` used `-y`,
+   which shows the *underside*, and `view_uv` called `project(V)` with the default mode, so
+   every `bottom` bake covered exactly zero pixels. Correct: `top` → `+y`, `bottom` → `-y`,
+   and always pass the mode through.
+
+If a bake ever produces nothing, check the depth sign before anything else.
+
+### Still not done
+
+- No decals on the horizontal stabiliser or the winglets.
+- The livery ships PNG textures; the aircraft's own objects use 8K DDS. Loading time is
+  slightly longer than a DDS livery, which is the trade for editable sources.
 
 ## 2026-11-30 — session start: minimalist restyle + Luftwaffe livery
 
