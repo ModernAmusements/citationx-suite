@@ -212,6 +212,18 @@ local function hub_show(wnd, on)
     if type(cxui_show) == "function" then cxui_show(wnd, on) end
 end
 
+-- A native close destroys the FlyWithLua window; the Lua handle must not be
+-- reused. Recreate it on the next open instead of silently doing nothing.
+function hub_create_window()
+    if hub_wnd then return hub_wnd end
+    if type(cxui_create_window) ~= "function" then return nil end
+    hub_wnd = cxui_create_window(446, 620, "Citation X Master Suite",
+        "citationx_on_build", "citationx_on_close", 24, 24)
+    hub_closed = false
+    hub_show(hub_wnd, false)
+    return hub_wnd
+end
+
 -- --------------------------------------------------- TEXTURE (LIVERY) NAME --
 -- acf_livery_path is a *slow* dataref (it builds a string), and the panel asks
 -- for the label on every draw, so the resolved name is cached and refreshed at
@@ -390,6 +402,19 @@ SUITE_MODULES = {
         state = function()
             if type(FI_CONFIG) ~= "table" then return "ABSENT" end
             return FI_CONFIG.panel_enabled and "ON" or "OFF"
+        end,
+    },
+    {
+        key = "efb", label = "EFB TABLET", macro = "EFB tablet",
+        get = function()
+            return (type(EFB_CONFIG) == "table") and EFB_CONFIG.panel_enabled or false
+        end,
+        set = function(on)
+            if type(efb_toggle_panel) == "function" then efb_toggle_panel(on) end
+        end,
+        state = function()
+            if type(EFB_CONFIG) ~= "table" then return "ABSENT" end
+            return EFB_CONFIG.panel_enabled and "ON" or "OFF"
         end,
     },
     {
@@ -1013,6 +1038,7 @@ end
 -- -------------------------------------------------------- SUITE CONTROL -----
 function citationx_set_status(on)
     CONFIG.status_enabled = (on == true)
+    if CONFIG.status_enabled then hub_create_window() end
     hub_show(hub_wnd, CONFIG.status_enabled)
     toast_state("CONTROL PANEL", CONFIG.status_enabled)
 end
@@ -1515,6 +1541,20 @@ function citationx_on_build(wnd, x, y)
         cxui_text(toast_text, "small", CXUI.color.accent)
     end
 
+    -- HUD control: the realism HUD has its own module row, but a pilot looking
+    -- for "the HUD" should not have to know it is filed under REALISM. This is
+    -- the same real_set_hud() switch, shown with its live state.
+    cxui_spacing()
+    cxui_section("HUD")
+    local hud_on = (type(REAL_CONFIG) == "table") and REAL_CONFIG.hud_enabled
+    cxui_text(hud_on and "REALISM HUD: ON" or "REALISM HUD: OFF", "small",
+              hud_on and CXUI.color.on or CXUI.color.dim)
+    hub_sameline()
+    if cxui_button(hud_on and "HIDE###hub_hud" or "SHOW###hub_hud", 110,
+            CXUI.row_h) then
+        if type(real_set_hud) == "function" then real_set_hud(not hud_on) end
+    end
+
     cxui_spacing()
     if cxui_button("HIDE PANEL###hub_hide", 180, CXUI.row_h) then
         citationx_set_status(false)
@@ -1580,11 +1620,15 @@ do_on_mouse_wheel("citationx_mouse_wheel()")
 -- Create the hub once as a native-decoration ImGui floating window. It starts
 -- hidden (CONFIG.status_enabled is false at load); the Control Center's SUITE
 -- HUB row opens it. The guard keeps it off every other aircraft.
-if type(cxui_create_window) == "function" then
-    hub_wnd = cxui_create_window(446, 620, "Citation X Master Suite",
-        "citationx_on_build", "citationx_on_close", 24, 24)
+hub_create_window()
+-- An aircraft reload (Developer -> Reload Aircraft) re-initialises FlyWithLua
+-- and destroys every floating window, so the hub would come back hidden with
+-- no visible surface until the pilot finds the Control Center's SUITE HUB row.
+-- Open it straight away when the Citation X is loaded and the ImGui kit (the
+-- only thing that can create the window) is actually present.
+if PLANE_ICAO == "C750" and type(cxui_create_window) == "function" then
+    citationx_set_status(true)
 end
-if type(cxui_show) == "function" then cxui_show(hub_wnd, false) end
 do_often("citationx_aircraft_guard()")
 
 -- ------------------------------------------------ COMMANDS + MACRO MENU -----
