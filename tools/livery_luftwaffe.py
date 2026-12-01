@@ -59,7 +59,11 @@ BLACK = "#111111"
 RED = "#BE0803"
 GOLD = "#E4A216"
 STENCIL = "#23262a"
-GREY_LEVEL = "0.56"        # 214-ish white base * 0.56 ~ #798084 medium military grey
+INTERIOR_TINT = "#6b727a"
+INTERIOR_TINT_PCT = "12%"
+INTERIOR_DARKEN = "1.02"
+TITLE_TEXT = "FLUGEREITSCHAFT"
+GREY_LEVEL = "0.50"        # 214-ish white base * 0.50 ~ KC-130J gunship grey
 CROSS_SIZE = 0.95          # wing cross, metres
 CROSS_SPAN = 6.90          # |x| station of the wing cross
 CROSS_CHORD = 13.55        # z of the wing cross (local mid chord)
@@ -227,6 +231,13 @@ class Builder:
                 'width="%.2f" height="%.2f" xlink:href="img/%s.png"/></g>'
                 % (cx, cy, -w / 2, -height_px / 2, w, height_px, name))
 
+    def text(self, body, cx, cy, size_px, fill="#111111", tracking=0.0):
+        ls = ' letter-spacing="%.2f"' % tracking if tracking else ''
+        return ('<g transform="translate(%.2f %.2f)"><text x="0" y="0" fill="%s" '
+                'font-family="Arial Narrow" font-weight="bold" font-size="%.2f" '
+                'text-anchor="middle" dominant-baseline="central"%s>%s</text></g>'
+                % (cx, cy, fill, size_px, ls, body))
+
     def build_designs(self):
         for f in os.listdir(self.stamps):
             if f.endswith(".png"):
@@ -252,8 +263,11 @@ class Builder:
             parts += [self.stamp("gaf", x - px(0.50), y, hh),
                       self.stamp("gafcross", x + px(0.02), y, hh),
                       self.stamp("num01", x + px(0.52), y, hh)]
-            x, y = v.mv(0.0, 0.305, 5.42)          # LUFTWAFFE under the windows
-            parts.append(self.stamp("title", x, y, px(0.405)))
+            # title wording comes from the pilot's paint kit (FLUGEREITSCHAFT,
+            # not LUFTWAFFE); typeset so it stays vector-crisp at 8K
+            x, y = v.mv(0.0, 0.300, 6.25)
+            parts.append(self.text(TITLE_TEXT, x, y, px(0.300),
+                                   tracking=px(0.010)))
             x, y = v.mv(0.0, 0.760, 11.05)         # fuselage cross
             parts.append(self.stamp("cross", x, y, px(0.88)))
             x, y = v.mv(0.0, 3.250, 19.10)         # fin flash
@@ -346,6 +360,33 @@ class Builder:
                 os.remove(p)
                 print("  removed stale", stale)
 
+    # -- 6. interior ---------------------------------------------------------
+    def build_interior(self):
+        """Grey military cabin: the airframe's current interior, desaturated to
+        slate, darkened and given a low-frequency grime pass so it reads used."""
+        parts = (("cabin/cabin.dds", "cabin/cabin.png"),
+                 ("cockpit_overall/cockpit.dds", "cockpit_overall/cockpit.png"),
+                 ("cockpit_seat/cockpit_seat.dds", "cockpit_seat/cockpit_seat.png"))
+        dst_root = os.path.join(self.livery, "objects")
+        for src_rel, dst_rel in parts:
+            src = os.path.join(self.aircraft, "objects", src_rel)
+            if not os.path.exists(src):
+                src = os.path.join(self.aircraft, "objects",
+                                   dst_rel.replace(".png", ".dds"))
+            if not os.path.exists(src):
+                print("  skip interior (missing)", src_rel)
+                continue
+            dst = os.path.join(dst_root, dst_rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            self.magick(src, "-alpha", "off", "-modulate", "100,0,100",
+                        "-fill", INTERIOR_TINT, "-colorize", INTERIOR_TINT_PCT,
+                        "-evaluate", "multiply", INTERIOR_DARKEN,
+                        "(", "+clone", "-attenuate", "1.1", "+noise", "Gaussian",
+                        "-blur", "0x1.6", "-auto-level", "+level", "84%,100%", ")",
+                        "-compose", "multiply", "-composite",
+                        "-depth", "8", "-define", "png:color-type=2", dst)
+            print("  interior", dst_rel)
+
     def icon(self):
         a, l = self.aircraft, self.livery
         self.run("python3", os.path.join(HERE, "livery_render.py"),
@@ -429,7 +470,7 @@ def main(argv=None):
     ap.add_argument("--res", type=int, default=8192, help="atlas resolution")
     ap.add_argument("--stage", default="all",
                     choices=["all", "stamps", "plate", "design", "bake", "composite",
-                             "install", "icon"])
+                             "install", "interior", "icon"])
     args = ap.parse_args(argv)
 
     b = Builder(args)
@@ -445,6 +486,8 @@ def main(argv=None):
         b.composite()
     if args.stage in ("all", "install"):
         b.install()
+    if args.stage in ("all", "interior"):
+        b.build_interior()
     if args.stage in ("all", "icon"):
         b.icon()
     print("done:", b.livery)
