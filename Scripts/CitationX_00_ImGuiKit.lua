@@ -52,6 +52,16 @@ CXUI = {
     row_h   = 28,
     label_w = 210,
     state_w = 92,
+
+    -- Window lifecycle state. FlyWithLua destroys the native window before the
+    -- onclose callback runs, and hiding a window from inside its own builder
+    -- (or a sibling builder in the same frame) invalidates ImGui's current
+    -- window while that builder is still issuing buttons. Visibility changes
+    -- made while a builder is active are queued and flushed next frame.
+    builders   = {},
+    oncloses   = {},
+    in_builder = false,
+    deferred_visibility = {},
 }
 
 -- --------------------------------------------------------------- IMGUI ENUM --
@@ -271,8 +281,63 @@ function cxui_end_style(s)
 end
 
 -- -------------------------------------------------------- WINDOW LIFECYCLE ----
--- Creates an ImGui floating window and returns it. The builder/onclose names
--- are global function names, exactly as FlyWithLua expects.
+-- FlyWithLua calls a global builder by name between ImGui Begin/End. We route
+-- every suite window through one dispatcher so the kit always knows when a
+-- builder is active and can defer visibility changes until it has returned.
+function cxui_dispatch_build(wnd, x, y)
+    local name = CXUI.builders[wnd]
+    local fn = type(name) == "string" and _G[name] or nil
+    if type(fn) ~= "function" then return end
+    CXUI.in_builder = true
+    local ok, err = pcall(fn, wnd, x, y)
+    CXUI.in_builder = false
+    if not ok then
+        logMsg("Citation X Suite: builder " .. tostring(name) .. " failed: " .. tostring(err))
+        error(err, 0)
+    end
+end
+
+function cxui_dispatch_close(wnd)
+    local name = CXUI.oncloses[wnd]
+    CXUI.builders[wnd] = nil
+    CXUI.oncloses[wnd] = nil
+    CXUI.in_builder = false
+
+    -- A queued hide for a window the user just closed is stale. FlyWithLua
+    -- forbids using that handle after close, so drop it here.
+    local q = CXUI.deferred_visibility
+    for i = #q, 1, -1 do
+        if q[i].wnd == wnd then table.remove(q, i) end
+    end
+
+    if type(name) ~= "string" then return end
+    local fn = _G[name]
+    if type(fn) == "function" then
+        local ok, err = pcall(fn, wnd)
+        if not ok then logMsg("Citation X Suite: close callback " .. name .. " failed: " .. tostring(err)) end
+    end
+end
+
+-- Flushed by do_every_frame, which ImGuiKit registers before any panel loads.
+-- No native window is ever hidden while a builder is still on the Lua stack.
+function cxui_flush_visibility()
+    if CXUI.in_builder then return end
+    local q = CXUI.deferred_visibility
+    if #q == 0 then return end
+    CXUI.deferred_visibility = {}
+    if type(float_wnd_set_visible) ~= "function" then return end
+    for _, item in ipairs(q) do
+        if item.wnd then
+            local ok, err = pcall(float_wnd_set_visible, item.wnd, item.on and 1 or 0)
+            if not ok then
+                logMsg("Citation X Suite: deferred visibility failed: " .. tostring(err))
+            end
+        end
+    end
+end
+
+-- Creates an ImGui floating window and returns it. The real builder/onclose
+-- names stay in CXUI maps; FlyWithLua receives the two dispatchers above.
 function cxui_create_window(w, h, title, builder, onclose, x, y)
     if SUPPORTS_FLOATING_WINDOWS == false then
         logMsg("Citation X Suite: this FlyWithLua has no floating windows")
@@ -280,14 +345,16 @@ function cxui_create_window(w, h, title, builder, onclose, x, y)
     end
     local wnd = float_wnd_create(w, h, 1, true)
     if not wnd then return nil end
+    CXUI.builders[wnd] = builder
+    CXUI.oncloses[wnd] = onclose
     if type(float_wnd_set_title) == "function" then
         float_wnd_set_title(wnd, title)
     end
     if type(float_wnd_set_imgui_builder) == "function" then
-        float_wnd_set_imgui_builder(wnd, builder)
+        float_wnd_set_imgui_builder(wnd, "cxui_dispatch_build")
     end
     if type(float_wnd_set_onclose) == "function" then
-        float_wnd_set_onclose(wnd, onclose)
+        float_wnd_set_onclose(wnd, "cxui_dispatch_close")
     end
     if x ~= nil and y ~= nil and type(float_wnd_set_position) == "function" then
         float_wnd_set_position(wnd, x, y)
@@ -296,6 +363,16 @@ function cxui_create_window(w, h, title, builder, onclose, x, y)
 end
 
 function cxui_show(wnd, on)
-    if not wnd or type(float_wnd_set_visible) ~= "function" then return end
+    if not wnd then return end
+    if CXUI.in_builder then
+        CXUI.deferred_visibility[#CXUI.deferred_visibility + 1] =
+            { wnd = wnd, on = (on == true) }
+        return
+    end
+    if type(float_wnd_set_visible) ~= "function" then return end
     float_wnd_set_visible(wnd, on == true and 1 or 0)
+end
+
+if type(do_every_frame) == "function" then
+    do_every_frame("cxui_flush_visibility()")
 end

@@ -99,8 +99,11 @@ assert(loadfile(script))()
 check(type(SUITE_MODULES) == "table", "SUITE_MODULES exists")
 check(type(SUITE_STYLE) == "table", "SUITE_STYLE exists")
 
--- ---------- at load only the ImGui Control Center is on screen -------------
-check(CONFIG.status_enabled == false, "legacy hub is hidden at load")
+-- ---------- the hub opens itself for the C750 -------------------------------
+-- A Developer -> Reload Aircraft (or a cold start) re-initialises FlyWithLua and
+-- destroys every floating window, so the suite opens its hub on load instead of
+-- leaving the screen empty until the pilot finds the Control Center row.
+check(CONFIG.status_enabled == true, "the hub opens on load for the C750")
 check(CONFIG.axis_monitor == false, "axis monitor starts hidden")
 check(CONFIG.flow_tab == "control", "the hub starts on the CONTROL page")
 check(type(citationx_set_flow_tab) == "function", "the FLOWS page has a public tab switch")
@@ -123,8 +126,8 @@ for i = 1, #SUITE_MODULES do
   if m.state() == "ON" then on_at_load[#on_at_load + 1] = m.key end
 end
 table.sort(on_at_load)
-check(#on_at_load == 1 and on_at_load[1] == "wheel",
-  "only the wheel row starts ON",
+check(#on_at_load == 2 and on_at_load[1] == "status" and on_at_load[2] == "wheel",
+  "only the hub and wheel rows start ON",
   table.concat(on_at_load, ","))
 
 -- ---------- the duplicate cockpit readouts must not come back ----------
@@ -135,7 +138,7 @@ check(rawget(_G, "HUD_STYLE") == nil, "no HUD palette left behind")
 -- ---------- every module row is complete ----------
 local expected = {
   "status", "axis", "log", "emerg", "axmon", "texture", "wheel",
-  "avitab", "cabin", "qrh", "instructor", "landperf", "realism",
+  "avitab", "cabin", "qrh", "efb", "instructor", "landperf", "realism",
 }
 local seen = {}
 for i, m in ipairs(SUITE_MODULES) do
@@ -185,7 +188,7 @@ if realism_module then
 end
 
 -- ---------- sibling-panel toggles present ----------
-for _, key in ipairs({ "cabin", "qrh", "instructor", "landperf" }) do
+for _, key in ipairs({ "cabin", "qrh", "efb", "instructor", "landperf" }) do
   local found
   for _, m in ipairs(SUITE_MODULES) do if m.key == key then found = m end end
   check(found ~= nil, "sibling toggle present: " .. key)

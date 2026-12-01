@@ -16,13 +16,14 @@
 
 CC = {
     window_w = 360,
-    window_h = 440,
+    window_h = 480,
 
     panels = {
         { key = "status",     label = "SUITE HUB" },
         { key = "realism",    label = "REALISM PANEL" },
         { key = "cabin",      label = "CABIN OPS" },
         { key = "qrh",        label = "QRH TRAINER" },
+        { key = "efb",        label = "EFB TABLET" },
         { key = "instructor", label = "FLIGHT INSTRUCTOR" },
         { key = "landperf",   label = "LANDING REPORT" },
     },

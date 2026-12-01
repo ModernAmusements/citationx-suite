@@ -23,6 +23,7 @@ local scripts = {
   "Scripts/CitationX_00_Core.lua",
   "Scripts/CitationX_00_ImGuiKit.lua",
   "Scripts/CitationX_01_ControlCenter.lua",
+  "Scripts/CitationX_02_EFB.lua",
   "Scripts/CitationX_MasterSuite.lua",
   "Scripts/CitationX_Realism.lua",
   "Scripts/CitationX_CabinOps.lua",
@@ -36,7 +37,7 @@ for _, path in ipairs(scripts) do
 end
 
 -- ---------------------------------------------------------------- windows ----
-M.check(#M.windows == 6, "one ImGui window per suite panel", #M.windows)
+M.check(#M.windows == 7, "one ImGui window per suite panel", #M.windows)
 
 local titles = {}
 for _, wnd in ipairs(M.windows) do
@@ -56,7 +57,7 @@ end
 local expected_titles = {
   "Citation X Control Center", "Citation X Master Suite",
   "Citation X Realism", "Citation X Cabin Ops",
-  "Citation X QRH Trainer", "Citation X Flight Instructor",
+  "Citation X QRH Trainer", "Citation X EFB", "Citation X Flight Instructor",
 }
 for _, title in ipairs(expected_titles) do
   local found = false
@@ -78,6 +79,7 @@ REAL_CONFIG.enabled = true
 REAL_CONFIG.hud_enabled = true
 CAB_CONFIG.panel_enabled = true
 TRAINER_CONFIG.panel_enabled = true
+EFB_CONFIG.panel_enabled = true
 FI_CONFIG.panel_enabled = true
 
 local panels = {
@@ -86,6 +88,7 @@ local panels = {
   { builder = "real_on_build",             title = "Realism",         ids = { "real_hide" } },
   { builder = "cab_on_build",              title = "Cabin Ops",       ids = { "cab_gpu", "cab_hide" } },
   { builder = "qrh_on_build",              title = "QRH Trainer",     ids = { "qrh_random", "qrh_hide" } },
+  { builder = "efb_on_build",              title = "EFB",             ids = { "efb_tile_perf", "efb_tile_avitab", "efb_hide" } },
   { builder = "fi_on_build",               title = "Flight Instructor", ids = { "fi_hide" } },
 }
 

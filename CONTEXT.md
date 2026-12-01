@@ -2,6 +2,214 @@
 
 Last updated: 2026-12-01
 
+## Session handoff — 2026-12-01 (Luftwaffe livery: grey, interior, HUD/EFB on load)
+
+**Status: exterior accepted in-sim ("outside is good"). The interior was rebuilt as DDS at the
+very end of the session and has not been seen in-sim yet. HUD and EFB now open on load.**
+
+What to look at on the next load:
+
+1. **Cabin** — the interior overrides are `liveries/Luftwaffe/objects/{cabin/cabin.dds,
+   cockpit_overall/cockpit.dds, cockpit_seat/cockpit_seat.dds}`, 8192² DXT5. They are DDS on
+   purpose: the first pass shipped PNGs and X-Plane ignored them (see "Interior overrides must
+   be DDS" below). Expect grey leather, slate walls, dark panels, a faint worn grain. If the
+   cabin still looks cream/red-wood, the sim did not re-resolve the texture — a Developer →
+   *Reload Aircraft* is required, a Lua reload is not enough.
+2. **Hub** opens by itself on load now, and so does the **EFB tablet**. Both are gated on
+   `PLANE_ICAO == "C750"` and on the ImGui kit being present.
+3. **HEAD-UP DISPLAY** block at the bottom of the hub's CONTROL tab: `HUD: ON/OFF` plus a
+   SHOW/HIDE button. It drives X-Plane's own HUD (`sim/HUD/power_toggle`), because **I-HUD2 is
+   not installed** on this machine. If the pilot installs it, its command name has to be added
+   to `citationx_hud_toggle()`.
+4. **Screens (PFD/MFD)** — the pilot still cannot read the numbers. This is not a texture we
+   can fix: those are `ATTR_cockpit_device Primus_*` surfaces that X-Plane draws itself at its
+   own panel-texture resolution. Everything the suite owns is already 8192². The remaining
+   lever is the sim's MSAA (currently `renopt_MSAA 2` in `X-Plane.prf`).
+
+Open items: I-HUD2 command wiring (needs the plugin), and the pilot's own
+`Desktop/LUFTWAFFE/turboprops.jpg` (1024²) if the nacelle art should come from it — it must go
+through the projection bake like every other marking, not pasted into the atlas.
+
+Everything below is the reasoning and the gotchas from the session itself.
+
+## 2026-12-01 — Luftwaffe livery rebuilt as a grey military scheme from the paint kit
+
+Requested: "create a new livery … use the decals from the SVG … so it looks like a military
+plane, colour the plane light grey instead of white". This replaces `liveries/Luftwaffe/`
+again. The difference from the attempts below is that the artwork is composed in **model
+space**: every marking is placed at a (z, y) in metres and converted to view pixels with
+`livery_bake.py`'s own frame, so nothing depends on guessing atlas coordinates or on the paint
+kit's own (different) layout.
+
+### What the livery is
+
+- **Grey plate.** `liveries/plain white/objects/…/fuselage.dds` and `engine.dds` (genuine 8K
+  unmarked Laminar albedos — every panel line, rivet, window and door intact) desaturated,
+  cooled 6 % and multiplied by `GREY_LEVEL = 0.56` → about #6C7176 (a lit panel reads ~108 on
+  the 0–255 scale; the first delivery was 0.66 / ~128, the pilot asked for greyer). Desaturating
+  first also removes the stock red walkway/fold lines, which would look wrong on a military
+  scheme. **The stock plates are DXT5 and every ImageMagick operator that touches channels
+  hits alpha too** — the first delivery shipped a 78 %-opaque texture, so in-sim the fuselage
+  was see-through and washed out to near-white. The plate build now starts with `-alpha off`
+  and both installed PNGs are written as `png:color-type=2` (RGB, no alpha).
+- **Cheatline.** Black/red/gold (paint-kit colours `#111111` / `#BE0803` / `#E4A216`), 0.258 m
+  total, just under the cabin window line nose→tail, tapering to a point at the nose and fading
+  out where the tail cone rises. Broken 2.2 m around the fuselage cross.
+- **Markings, all lifted from `LUFTWAFFE/fusuale-svg.svg` as vector stamps:** `LUFTWAFFE`
+  0.405 m under the forward windows; `GAF ✠ 01` 0.225 m on the nose; a 0.88 m Balkenkreuz aft
+  of the windows; a 0.48 m fin flash high on the fin with a 0.62 m cross below it; a 0.95 m
+  cross on all four wing surfaces at |x| 6.9 m; `✠ GAF` 0.46 m on both nacelle outboard faces.
+
+### Files
+
+```
+liveries/Luftwaffe/objects/fuselage_wing/fuselage.png      8192²   22.8 MB
+liveries/Luftwaffe/objects/fuselage_wing/fuselage_LIT.png  8192²   (plain-white lights map)
+liveries/Luftwaffe/objects/engine/engine.png               8192²   19.9 MB
+liveries/Luftwaffe/Cessna_CitationX_icon11.png             800x450
+liveries/Luftwaffe/Cessna_CitationX_icon11_thumb.png       174x107
+```
+
+No normal maps are shipped, so X-Plane uses the aircraft's genuine 8K `*_NRM` files. The
+previous (14:19) textures are in `_texture_backups/2026-12-01_luftwaffe_rebuild/`.
+
+### Rebuilding
+
+`tools/livery_luftwaffe.py` does the whole chain — plate → decal extraction → design layers →
+projection bake → composite → 3D icon — in one command (~7 min on this machine):
+
+```sh
+./tools/livery_luftwaffe.py --work /tmp/lwnew      # full rebuild + install
+./tools/livery_luftwaffe.py --stage design         # just re-render the design layers
+```
+
+All the styling lives in that file: `RIBBON_TOP` (cheatline centreline in metres), `CROSS_SIZE`
+/ `CROSS_SPAN` / `CROSS_CHORD`, and the per-surface anchors in `fuselage_sides`, `wings` and
+`nacelles`. Change a number and re-run; no atlas editing.
+
+### Gotchas found doing this
+
+1. **rsvg-convert only loads `<image href>` resources that live inside the SVG's own directory
+   tree.** A design SVG in `/tmp/work/design/` referencing `/tmp/work/stamps/x.png` renders
+   every path and silently drops *every* image — no error, no warning. The tool therefore
+   copies the stamps into `design/img/` and references them relatively. Anything after the
+   first unloadable image in the document is also dropped, which makes it look like a broken
+   path or a bad transform.
+2. **The Citation X fin is not a flat slab.** The side view's fin area is the swept tail cone;
+   the horizontal stabiliser crosses it near y 3.7 m, and the fin skin below that only exists
+   inside a narrow band (roughly z 16.5–21 m, y 2.3–3.6 m). The fin flash and cross both fit in
+   that band; anything higher lands on the stabiliser instead.
+3. **`GAF ✠ 01` wants z ≈ 1.95 m, y ≈ 0.19 m** — further forward and the paint wraps around the
+   radome, further aft it collides with the windshield base.
+4. **The wing cross wants |x| ≈ 6.9 m.** At 7.3 m the local chord is only 1.34 m, so a 0.95 m
+   cross starts clipping the leading edge.
+
+**Needs Developer → Reload Aircraft** (a Lua reload does not re-read textures). In-sim checks:
+both sides read upright, the stripe hugs the window line, crosses square on all four wing
+surfaces, `✠ GAF` on the nacelle outboard faces.
+
+### Two things the pilot reported in-sim, and what they were
+
+1. **"The cabin is transparent and the plane is still white."** The alpha bug above. Fixed;
+   the texture is now opaque RGB and the grey actually reads as grey.
+2. **"The HUD is missing."** `Log.txt` showed every script loading cleanly (`All script files
+   loaded successfully`, 0 quarantined) — the hub is simply created hidden and only opened by
+   the Control Center's SUITE HUB row. A *Developer → Reload Aircraft* destroys every floating
+   window, so after a reload the suite had no visible surface at all. `CitationX_MasterSuite.lua`
+   now calls `citationx_set_status(true)` at the bottom of the file when the C750 is loaded, and
+   `tests/smoke_hud_toggles.lua` was updated to pin the new contract (`the hub opens on load for
+   the C750`; the `status` and `wheel` rows are ON at load).
+
+### Second pass — KC-130J tone, military interior, FLUGEREITSCHAFT wording
+
+The pilot's follow-up: "make it grey like the Lockheed Martin KC-130J", "make the inside
+military" (tactical and used), and "the zibo avitab is also still missing".
+
+- `GREY_LEVEL` is now **0.50** (lit panel 97/255) — the KC-130J gunship grey, roughly FS 36118.
+- New `--stage interior` writes 8K overrides for `objects/cabin/cabin.png`,
+  `cockpit_overall/cockpit.png` and `cockpit_seat/cockpit_seat.png`: desaturate, 12 % slate
+  tint (`#6b727a`), then a low-frequency Gaussian grime pass at `+level 84%,100%` multiplied
+  back in. That keeps the VIP layout but reads grey leather / grey walls / used.
+- `CitationX_02_EFB.lua` now calls `efb_toggle_panel(true)` at load for the C750, same reason
+  as the hub: a reload destroys the floating window and the tablet stayed hidden.
+- Wording follows the pilot's paint kit: the fuselage title is `FLUGEREITSCHAFT`, not
+  `LUFTWAFFE`. It is **typeset** (`TITLE_TEXT`, Arial Narrow Bold at 0.30 m) rather than
+  stamped, because the paint kit only has the vector art for `LUFTWAFFE`. Sizing matters:
+  16 characters at 0.375 m overflowed past the door; 0.30 m at z 6.25 m sits between the door
+  and the wing root.
+- `Desktop/LUFTWAFFE/turboprops.jpg` (1024²) and `fusulage-new.png` (4096²) are paint-kit
+  previews, not atlas-correct art — the pilot chose to keep projection-baking the markings in
+  model space rather than pasting the previews 1:1 (which is what broke the 11-30 livery). The
+  8× Lanczos upscale of the turboprops is at `Desktop/LUFTWAFFE/turboprops_8k.png`; it is soft
+  at 1:1 because the source is 1K JPEG and upscaling cannot add detail.
+
+### HUD control in the main panel — Head-Up Display, not the realism window
+
+"With HUD I mean Head-Up Display (I-HUD2)", so the hub's CONTROL tab ends with a
+`HEAD-UP DISPLAY` block: live `HUD: ON/OFF` from `sim/cockpit/electrical/HUD_on` and a
+SHOW/HIDE button that fires `sim/HUD/power_toggle` — both stock X-Plane, so the binding can
+never be bad (`CitationXSuite/hud_toggle` + macro `CitationX Suite: Head-Up Display`).
+I-HUD2 is **not installed** on this machine (no plugin folder, no `ihud` line in
+`Resources/plugins/Commands.txt`), so the suite drives the sim's own HUD; when I-HUD2 is
+installed, its command name has to be added to `citationx_hud_toggle()` — the suite can only
+send commands that exist.
+
+Colour gotcha, again: `SUITE_STYLE.*` (and `CX.*`) are legacy GL `{r,g,b,a}` tables, while
+ImGui wants packed `CXUI.color.*` integers. Passing a style table to `cxui_text` throws
+`attempt to perform arithmetic on a local 'v' (a table value)` in `smoke_panel_geometry`.
+
+### Interior overrides must be DDS, not PNG
+
+The first interior pass shipped `objects/cabin/cabin.png`, `cockpit_overall/cockpit.png` and
+`cockpit_seat/cockpit_seat.png`. In-sim nothing changed. Those objects' aircraft folders hold
+only a `.dds` for that basename — the exterior works as PNG only because the aircraft folder
+also carries a `fuselage.png`. Ship the interior overrides as **`.dds` (DXT5, 8192²)** and the
+sim picks them up. `--stage interior` now writes DXT5 and deletes any stale `.png` beside it.
+The livery is ~325 MB with the interior overrides, the same texture sizes the airframe already
+ships.
+
+### PFD/MFD numbers are not a texture
+The pilot also asked for sharper cockpit display text. `objects/cockpit_panel/cockpit_primus_screens.obj`
+binds its displays with `ATTR_cockpit_device Primus_PFD_1 …` — X-Plane draws those itself into the
+sim's panel texture at a fixed resolution. The PNG that object uses (`cockpit_primus_screens.png`,
+512²) is only the dark glass surface, so no livery or texture edit can sharpen the numbers. The
+only levers are the sim's own rendering settings (MSAA/FXAA and texture quality); `X-Plane.prf`
+currently has `_tex_res 5` and `renopt_MSAA 2`.
+
+## 2026-12-01 — SVG decal rebake, window crash fix, EFB return
+
+The user rejected both previous livery attempts: the projection-baked manual decals were
+"wrong and/or missing", and a direct 8192² render of `~/Desktop/LUFTWACHE/image.svg` was not
+the aircraft atlas (it is a 1024² vector preview, not the monitor/engine/wing parts). The SVG
+was therefore used only as a *decal source*: saturated flag/stripe paths and the dark lettering
+bands were filtered out of `image.svg`, rendered transparent, placed into the 2048×760 side
+view frame (offset y=290, 2× horizontal / 1.128× vertical), then projection-baked with
+`tools/livery_bake.py` onto the genuine 8K plain-white plate. Both fuselage sides use mirrored
+design layers; the same layers were baked to `wing_L/R` `top` and `bottom` with splat 11 so the
+wings are no longer left on the stock texture. `engine.png` was restored from the 8K backup —
+the SVG is not an engine atlas. Final `fuselage.png` is 8192² and includes fuselage + wing
+decals; `engine.png` is the untouched genuine 8K nacelle plate. Previous files are in
+`_texture_backups/2026-12-01_svg_base/`. In-sim confirmation still needs Developer → Reload
+Aircraft.
+
+Two macOS crash reports (`X-Plane-2026-12-01-132252.ips`, `132418.ips`) showed `EXC_BAD_ACCESS`
+in `ImGui::ButtonEx` from a FlyWithLua builder. The cause was native visibility changes made
+from inside an ImGui builder (the `HIDE PANEL` rows). `CitationX_00_ImGuiKit.lua` now routes all
+suite windows through `cxui_dispatch_build` / `cxui_dispatch_close`, queues any `cxui_show()`
+called while a builder is active, and flushes it from `do_every_frame` after the builder has
+returned. Native close cleanup drops stale handles, and every suite panel now recreates a
+fresh window on the next open instead of reusing the destroyed handle.
+
+A Zibo-style native EFB is back as `Scripts/CitationX_02_EFB.lua`. It is an advisory tablet
+launcher (PERFORMANCE, CHECKLIST, ROUTE, FUEL, NOTES, AVITAB) with no telemetry HUD and no
+aircraft-systems readback. The AVITAB app forwards to the same `citationx_avitab_*` commands the
+hub already uses; it does not invent commands or datarefs. It is registered in the hub, the
+Control Center, and via `CitationXSuite/efb_*` commands and macros.
+
+Validation after these changes: `luac -p`, all `check_datarefs.lua` runs, the C750 module check,
+`probe_load_order.lua` (0 failures / 0 binding problems), all smoke tests and panel geometry
+pass. No commit or push has been made yet for this work.
+
 ## Session handoff — 2026-12-01 (Luftwaffe livery, end of session)
 
 **Status: rebuilt and installed; in-sim confirmation still pending.** The user was about to

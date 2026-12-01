@@ -136,8 +136,10 @@ check(#windows == 1, "one floating window is created at load", #windows)
 local wnd = windows[1]
 check(wnd.imgui == true and wnd.decoration == 1, "window uses native decoration and ImGui")
 check(wnd.title == "Citation X Control Center", "window has an Apple-style title", wnd.title)
-check(wnd.builder == "cc_on_build", "ImGui builder is registered", wnd.builder)
-check(wnd.onclose == "cc_on_close", "close callback is registered", wnd.onclose)
+check(wnd.builder == "cxui_dispatch_build", "shared ImGui builder is registered", wnd.builder)
+check(wnd.onclose == "cxui_dispatch_close", "shared close dispatcher is registered", wnd.onclose)
+check(CXUI.builders[wnd] == "cc_on_build", "Control Center builder is mapped", CXUI.builders[wnd])
+check(CXUI.oncloses[wnd] == "cc_on_close", "Control Center close callback is mapped", CXUI.oncloses[wnd])
 check(type(wnd.x) == "number" and wnd.y > 24, "window is placed on screen", tostring(wnd.y))
 check(wnd.visible == 1 or wnd.visible == true, "window is visible on the C750",
   tostring(wnd.visible))
@@ -179,10 +181,10 @@ check(r > 200 and g < 100 and b < 100, "FAIL state is red",
 -- --------------------------------------------------- module registry stub ----
 local panel_state = {
   status = false, realism = false, cabin = false, qrh = false,
-  instructor = false, landperf = false, axmon = false,
+  efb = false, instructor = false, landperf = false, axmon = false,
 }
 SUITE_MODULES = {}
-for _, key in ipairs({ "status", "realism", "cabin", "qrh", "instructor",
+for _, key in ipairs({ "status", "realism", "cabin", "qrh", "efb", "instructor",
                        "landperf", "axmon" }) do
   SUITE_MODULES[#SUITE_MODULES + 1] = {
     key = key,
@@ -221,6 +223,7 @@ for _, item in ipairs({
   { key = "realism", label = "REALISM PANEL" },
   { key = "cabin", label = "CABIN OPS" },
   { key = "qrh", label = "QRH TRAINER" },
+  { key = "efb", label = "EFB TABLET" },
   { key = "instructor", label = "FLIGHT INSTRUCTOR" },
   { key = "landperf", label = "LANDING REPORT" },
   { key = "axmon", label = "AXIS MONITOR" },
@@ -259,7 +262,7 @@ reset_capture()
 click_target = "cc_show_all"
 cc_on_build(wnd, 0, 0)
 local all_on = true
-for _, key in ipairs({ "status", "realism", "cabin", "qrh", "instructor", "landperf" }) do
+for _, key in ipairs({ "status", "realism", "cabin", "qrh", "efb", "instructor", "landperf" }) do
   all_on = all_on and panel_state[key]
 end
 check(all_on, "SHOW ALL opens every panel")
@@ -268,7 +271,7 @@ reset_capture()
 click_target = "cc_hide_all"
 cc_on_build(wnd, 0, 0)
 local all_off = true
-for _, key in ipairs({ "status", "realism", "cabin", "qrh", "instructor", "landperf" }) do
+for _, key in ipairs({ "status", "realism", "cabin", "qrh", "efb", "instructor", "landperf" }) do
   all_off = all_off and not panel_state[key]
 end
 check(all_off, "HIDE ALL closes every panel")
@@ -285,6 +288,21 @@ reset_capture()
 click_target = "cc_action_livery"
 cc_on_build(wnd, 0, 0)
 check(textures_cycled == 1, "TEXTURE shortcut cycles the livery")
+
+-- -------------------------------------------------- deferred visibility ----
+-- Hiding a window from inside its own ImGui builder must not call the native
+-- API until the builder has returned; that was the close-button crash.
+CXUI.in_builder = true
+cxui_show(wnd, false)
+CXUI.in_builder = false
+check(wnd.visible == 1 or wnd.visible == true,
+  "show() from a builder does not hide the window immediately", tostring(wnd.visible))
+check(#CXUI.deferred_visibility == 1, "builder visibility change is queued",
+  #CXUI.deferred_visibility)
+cxui_flush_visibility()
+check(wnd.visible == 0 or wnd.visible == false, "flush applies the queued hide",
+  tostring(wnd.visible))
+cxui_show(wnd, true)
 
 -- ------------------------------------------------------------ C750 guard ----
 PLANE_ICAO = "MD80"
@@ -304,7 +322,8 @@ cc_on_close(wnd)
 check(wnd ~= nil, "close callback does not destroy the window twice")
 cc_open()
 check(#windows == 2 and windows[2] ~= wnd, "cc_open recreates a closed window")
-check(windows[2].builder == "cc_on_build", "reopened window gets the same builder")
+check(windows[2].builder == "cxui_dispatch_build", "reopened window gets the shared builder")
+check(CXUI.builders[windows[2]] == "cc_on_build", "reopened window maps to the Control Center builder")
 check(windows[2].front == true, "reopened window is brought to the front")
 
 print("")

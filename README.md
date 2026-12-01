@@ -1,14 +1,15 @@
 # Citation X Suite for FlyWithLua (X-Plane 12)
 
 The FlyWithLua NG+ suite for the Laminar Research Cessna Citation X (C750): one
-ImGui Control Center that opens every other panel, a flight-instructor syllabus with twelve
-graded lessons, and a standalone landing-performance scorer.
+ImGui Control Center that opens every other panel, a Zibo-style advisory EFB tablet, a
+flight-instructor syllabus with twelve graded lessons, and a standalone landing-performance
+scorer.
 
 > ⚠️ **WORK IN PROGRESS** — v3.0 is being verified in-sim. What has never been seen in
 > X-Plane yet: the Neo Grotesque ImGui Control Center (2026-11-22), the restored AviTab
-> cockpit screen (2026-10-31), callout timing in flight, the 16-row black realism panel,
-> the expanded 14-scenario QRH trainer, the 12-lesson flight instructor, and the 8K dark
-> cockpit textures under the simulator's texture cap.
+> cockpit screen (2026-10-31), the advisory EFB tablet (2026-12-01), callout timing in flight,
+> the 16-row black realism panel, the expanded 14-scenario QRH trainer, the 12-lesson flight
+> instructor, and the 8K dark cockpit textures under the simulator's texture cap.
 > Every script passes the offline harnesses (see *Development and validation*); the
 > remaining items are recorded in `CONTEXT.md`.
 
@@ -62,8 +63,9 @@ transplant is backed up. **The textures themselves live in the aircraft mod**
 | File | Purpose |
 | --- | --- |
 | `Scripts/CitationX_00_Core.lua` | Shared core, loaded first: the MA dark palette (`CX`) and the `cx_*` bar/text/fit/footer helpers for the remaining toast/diagnostic draw calls. No datarefs, commands or callbacks. |
-| `Scripts/CitationX_00_ImGuiKit.lua` | Shared ImGui kit, loaded second: the Apple-like `CXUI` palette and `cxui_*` primitives. Square corners, regular Neo Grotesque only, and a neutral palette (green = ON, blue = ACTIVE, grey = off) — no orange. No windows, datarefs or callbacks. |
-| `Scripts/CitationX_01_ControlCenter.lua` | ImGui Control Center: the one surface shown at load. Rows open or close the hub, realism, cabin, QRH, instructor and landing-report panels; SHOW ALL / HIDE ALL, the axis monitor and two shortcuts sit below. Uses the existing `SUITE_MODULES` mapping, binds no datarefs, and hides itself off the C750. |
+| `Scripts/CitationX_00_ImGuiKit.lua` | Shared ImGui kit, loaded second: the `CXUI` palette and `cxui_*` primitives. Square corners, regular Neo Grotesque only, black field / white ink / grey hairlines, neon orange as the primary accent, and green/amber/red only as states. It also owns the safe window lifecycle: builders are dispatched through the kit, visibility changes made from inside a builder are deferred, and stale window handles are dropped on native close. No datarefs, commands or callbacks of its own. |
+| `Scripts/CitationX_01_ControlCenter.lua` | ImGui Control Center: the one surface shown at load. Rows open or close the hub, realism, cabin, QRH, EFB, instructor and landing-report panels; SHOW ALL / HIDE ALL, the axis monitor and two shortcuts sit below. Uses the existing `SUITE_MODULES` mapping, binds no datarefs, and hides itself off the C750. |
+| `Scripts/CitationX_02_EFB.lua` | Zibo-style advisory EFB tablet: an app launcher with PERFORMANCE, CHECKLIST, ROUTE, FUEL, NOTES and AVITAB pages. It is a planning surface only — no telemetry HUD, no airspeed/altitude/EICAS readback and no duplicate aircraft-system annunciators. The AVITAB page forwards to the same `citationx_avitab_*` commands the hub uses. No datarefs are bound here. |
 | `Scripts/CitationX_MasterSuite.lua` | The hub. Axis optimizer (pitch/roll deadzone, expo, smoothing), 1 Hz flight recorder CSV, simulated bleed-air/pressurization emergency, opt-in axis monitor, aircraft texture cycler (X-Plane's own next/previous livery), AviTab app shortcuts, and the ImGui hub window (CONTROL / FLOWS tabs plus the dark AXIS MONITOR section). The thumbwheel moves the heading bug and wheel 2 moves ALT SEL; the main wheel stays with X-Plane's view zoom. Taxi and landing lights are published as commands. No keystrokes, no button map, no telemetry HUD. |
 | `Scripts/CitationX_FailureTrainer.lua` | 14 QRH-style failure scenarios (engine fire, generator trip, bleed air, boost pump, flameout, APU fire, hydraulic A/B, flap actuator, gear indication, APU fail-to-start, pitot/static, trim runaway, cabin decompression) with checklists that self-check against the aircraft's own datarefs. |
 | `Scripts/CitationX_FlightInstructor.lua` | 12 graded lessons in four sections (departure, pattern & landing, instrument, emergency), each with a written brief and a sim setup, graded against the sim's own datarefs and held for a moment so a lucky frame does not score. Speeds from actual weight; best score per lesson in `CitationX_TrainingProgress.txt`; three lessons inject their own failure through the QRH trainer. Written syllabus: [`docs/FLIGHT_TRAINING.md`](docs/FLIGHT_TRAINING.md). |
@@ -74,7 +76,10 @@ transplant is backed up. **The textures themselves live in the aircraft mod**
 ## Control panel
 
 **One panel is on screen at load: the ImGui Control Center.** Its rows open the hub, realism,
-cabin, QRH, instructor and landing-report panels; SHOW ALL / HIDE ALL work on those six. Reopen the Control Center with `CitationXSuite/control_center` or the FlyWithLua
+cabin, QRH, EFB tablet, instructor and landing-report panels; SHOW ALL / HIDE ALL work on those
+seven. The EFB opens at its app launcher and can be sent straight to a page with
+`CitationXSuite/efb_apps`, `efb_perf`, `efb_check`, `efb_route`, `efb_fuel`, `efb_notes` or
+`efb_avitab`. Reopen the Control Center with `CitationXSuite/control_center` or the FlyWithLua
 macro *Citation X Control Center: show* if you close it.
 
 The suite registers no keystroke handler and no controller-button map, so every key and every

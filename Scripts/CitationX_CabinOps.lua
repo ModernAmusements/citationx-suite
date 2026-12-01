@@ -308,12 +308,25 @@ CAB_ACTIONS = {
 local cab_wnd = nil
 local cab_closed = false
 
+function cab_create_window()
+    if cab_wnd then return cab_wnd end
+    local sw = tonumber(SCREEN_WIDTH) or 1920
+    local sh = tonumber(SCREEN_HIGHT) or 1080
+    cab_wnd = cxui_create_window(430, 470, "Citation X Cabin Ops",
+        "cab_on_build", "cab_on_close",
+        math.max(8, sw - 438), math.max(8, sh - 494))
+    cab_closed = false
+    cxui_show(cab_wnd, false)
+    return cab_wnd
+end
+
 function cab_toggle_panel(on)
     if on == nil then
         CAB_CONFIG.panel_enabled = not CAB_CONFIG.panel_enabled
     else
         CAB_CONFIG.panel_enabled = (on == true)
     end
+    if CAB_CONFIG.panel_enabled then cab_create_window() end
     cxui_show(cab_wnd, CAB_CONFIG.panel_enabled)
     cb_toast("CABIN OPS PANEL: " .. (CAB_CONFIG.panel_enabled and "ON" or "OFF"))
 end
@@ -427,11 +440,7 @@ logMsg("Cabin & Ground Ops loaded")
 do_every_frame("cab_frame()")
 
 -- Create the ImGui window once. It starts hidden; the hub / Control Center
--- toggle opens it, and the aircraft guard hides it off the C750.
-local cab_sw = tonumber(SCREEN_WIDTH) or 1920
-local cab_sh = tonumber(SCREEN_HIGHT) or 1080
-cab_wnd = cxui_create_window(430, 470, "Citation X Cabin Ops",
-    "cab_on_build", "cab_on_close",
-    math.max(8, cab_sw - 438), math.max(8, cab_sh - 494))
-cxui_show(cab_wnd, false)
+-- toggle opens it, and the aircraft guard hides it off the C750. A native close
+-- destroys it, so cab_create_window() also handles reopening.
+cab_create_window()
 do_often("cab_aircraft_guard()")

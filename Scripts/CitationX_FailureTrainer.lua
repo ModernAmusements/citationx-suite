@@ -446,6 +446,14 @@ local active       = nil   -- scenario table when one is active
 local step_done    = {}    -- [i] = true/false per step of the active scenario
 local proc_done    = false
 local qrh_wnd      = nil   -- ImGui floating window, created at load
+
+function qrh_create_window()
+    if qrh_wnd then return qrh_wnd end
+    qrh_wnd = cxui_create_window(430, 620, "Citation X QRH Trainer",
+        "qrh_on_build", "qrh_on_close", 470, 24)
+    cxui_show(qrh_wnd, false)
+    return qrh_wnd
+end
 local toast_text   = nil
 local toast_until  = 0
 local is_c750      = (PLANE_ICAO == "C750")   -- refreshed every frame
@@ -537,6 +545,7 @@ function qrh_toggle_panel(on)
     else
         TRAINER_CONFIG.panel_enabled = (on == true)
     end
+    if TRAINER_CONFIG.panel_enabled then qrh_create_window() end
     cxui_show(qrh_wnd, TRAINER_CONFIG.panel_enabled)
     qrh_toast("QRH PANEL: " .. (TRAINER_CONFIG.panel_enabled and "ON" or "OFF"))
 end

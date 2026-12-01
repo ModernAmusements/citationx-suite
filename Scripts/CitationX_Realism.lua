@@ -1257,6 +1257,18 @@ REAL_STYLE = {
 local real_wnd = nil
 local real_closed = false
 
+-- Recreate the panel after the native X button destroyed it. The old handle is
+-- never reused; only a fresh float_wnd_create() result is legal.
+function real_create_window()
+    if real_wnd then return real_wnd end
+    if type(cxui_create_window) ~= "function" then return nil end
+    real_wnd = cxui_create_window(360, 560, "Citation X Realism",
+        "real_on_build", "real_on_close", 24, 60)
+    real_closed = false
+    if type(cxui_show) == "function" then cxui_show(real_wnd, false) end
+    return real_wnd
+end
+
 -- ------------------------------------------------------------- INSTRUMENTS --
 -- The row value()/gauge() functions below still own the live readback. The
 -- legacy LEDs and bar gauges are gone: ImGui draws text values and progress
@@ -1517,6 +1529,7 @@ end
 
 function real_set_hud(on)
     REAL_CONFIG.hud_enabled = (on == true)
+    if REAL_CONFIG.hud_enabled then real_create_window() end
     logMsg("Citation X Realism: HUD " .. (REAL_CONFIG.hud_enabled and "ON" or "OFF"))
     if type(cxui_show) == "function" then cxui_show(real_wnd, REAL_CONFIG.hud_enabled) end
 end
@@ -1653,9 +1666,5 @@ add_macro("Citation X Realism: repair overspeed damage", "real_repair_damage()")
 -- Created once and hidden at load. The Control Center / hub opens it through
 -- real_set_hud(); the guard hides it whenever the aircraft is not the C750.
 -- Load-order guards keep offline harnesses (Core only) working.
-if type(cxui_create_window) == "function" then
-    real_wnd = cxui_create_window(360, 560, "Citation X Realism",
-        "real_on_build", "real_on_close", 24, 60)
-end
-if type(cxui_show) == "function" then cxui_show(real_wnd, false) end
+real_create_window()
 if type(do_often) == "function" then do_often("real_aircraft_guard()") end
