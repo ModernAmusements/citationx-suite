@@ -2,6 +2,42 @@
 
 Last updated: 2026-12-01
 
+## Session handoff — 2026-12-01 (Luftwaffe livery, end of session)
+
+**Status: rebuilt and installed; in-sim confirmation still pending.** The user was about to
+run *Developer → Reload Aircraft* when the session ended. Nothing about the livery has been
+seen in X-Plane yet — every check so far is an offline rasterisation of the model.
+
+First four things to look at on load (these are what the offline renders can only approximate):
+
+1. Both sides read correctly — `LUFTWAFFE` under the forward cheatline, `GAF 01` by the nose.
+   One side reading backwards means a per-island mirroring problem; the fix is regenerating
+   that side's design layer, not editing the texture.
+2. The cheatline sits just under the cabin windows and runs nose to tail — not across the
+   windows, not over the roof.
+3. Wing crosses are square on both the upper and lower surfaces, ~70 % span, about a third
+   of the local chord.
+4. `✠ GAF` upright on the outboard face of both nacelles (visible from a 3/4 view, not a
+   pure side view — the fuselage hides it there, which is correct).
+
+**Night lighting:** `fuselage_LIT.png` is the plain-white livery's 8K lights map. Nav and
+logo lights work; cabin windows stay dark, exactly like the stock aircraft's own LIT texture
+(the stock LIT has no window glow either — checked).
+
+**Nothing in `Scripts/` changed.** The only repo edit this session is this file. A sanity run
+of `luac -p Scripts/*.lua` and `probe_load_order.lua` still reports 152 dataref bindings,
+0 load failures, 0 binding problems.
+
+**Gap to be aware of:** the livery tooling was written ad hoc in the session temp directory
+and is **not in the repo**. Re-running the pipeline means rewriting it — the method is
+described precisely in the 2026-12-01 section below (projection painting, per-object views,
+splat radius, the depth-sign conventions), which is enough to rebuild it, but there is no
+`tools/` script to run. If the livery needs another pass next session, consider committing
+the rasteriser under `tools/` first.
+
+Commits: `d061408` (rebuild + method), `a97889b` (wing/nacelle decals + rasteriser bugs).
+Both pushed to `origin main`.
+
 ## 2026-12-01 — Luftwaffe livery rebuilt from scratch (the 2026-11-30 one was broken)
 
 The livery shipped on 2026-11-30 was wrong in-sim: **upside down, decals missing, and
