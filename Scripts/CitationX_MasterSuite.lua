@@ -1036,19 +1036,24 @@ local function maybe_start_emergency()
 end
 
 -- ---------------------------------------------------------------- HUD -----
--- X-Plane's own Head-Up Display overlay. The dataref and the command both ship
--- with the sim, so this cannot be a bad binding; a HUD add-on (I-HUD2) drives
--- the same switch.
+-- The pilot's HUD is the fighter combiner overlay in CitationX_03_HUD.lua
+-- (chud_*), which loads before this file. These shims keep the hub, the
+-- Control Center and the existing macros pointing at it. X-Plane's own HUD
+-- overlay stays available separately: it is a sim view overlay, not the
+-- collimated symbology the pilot asked for.
 dataref("citationx_hud_on", "sim/cockpit/electrical/HUD_on", "writable")
 
 function citationx_hud_toggle()
-    command_once("sim/HUD/power_toggle")
-    toast_state("HEAD-UP DISPLAY", (tonumber(citationx_hud_on) or 0) > 0)
+    if type(chud_toggle) == "function" then chud_toggle() end
 end
 
 function citationx_hud_set(on)
-    citationx_hud_on = (on == true) and 1 or 0
-    toast_state("HEAD-UP DISPLAY", on == true)
+    if type(chud_set_enabled) == "function" then chud_set_enabled(on == true) end
+end
+
+function citationx_sim_hud_toggle()
+    command_once("sim/HUD/power_toggle")
+    toast_state("SIM HUD", (tonumber(citationx_hud_on) or 0) > 0)
 end
 
 -- -------------------------------------------------------- SUITE CONTROL -----
@@ -1557,18 +1562,53 @@ function citationx_on_build(wnd, x, y)
         cxui_text(toast_text, "small", CXUI.color.accent)
     end
 
-    -- Head-Up Display: X-Plane's HUD overlay (sim/HUD/power_toggle). This is
-    -- the switch a Head-Up Display add-on such as I-HUD2 hooks as well; the
-    -- suite only sends the stock command and reads the stock power dataref.
+    -- Head-Up Display: the fighter combiner overlay from CitationX_03_HUD.lua.
+    -- Brightness, declutter and the separate sim HUD live here too, so the
+    -- pilot never has to leave the cockpit to tune it.
     cxui_spacing()
     cxui_section("HEAD-UP DISPLAY")
-    local hud_on = (tonumber(citationx_hud_on) or 0) > 0
-    cxui_text(hud_on and "HUD: ON" or "HUD: OFF", "small",
+    local chud_ready = (type(CHUD_CONFIG) == "table")
+    local hud_on = chud_ready and CHUD_CONFIG.enabled
+    local hud_mode = chud_ready and
+        (CHUD_CONFIG.declutter == 1 and "FULL" or "MIN") or "ABSENT"
+    cxui_text(hud_on and ("HUD: " .. hud_mode) or "HUD: OFF", "small",
               hud_on and CXUI.color.on or CXUI.color.dim)
     hub_sameline()
     if cxui_button(hud_on and "HIDE###hub_hud" or "SHOW###hub_hud", 110,
             CXUI.row_h) then
         citationx_hud_toggle()
+    end
+
+    if chud_ready then
+        local pct = math.floor((tonumber(CHUD_CONFIG.brightness) or 0.85) * 100 + 0.5)
+        cxui_text(string.format("BRIGHT %d%%", pct), "small", CXUI.color.muted)
+        hub_sameline()
+        if cxui_button("DIM###hub_hud_dim", 54, CXUI.row_h) then
+            if type(chud_brightness_step) == "function" then
+                chud_brightness_step(-0.1)
+            end
+        end
+        hub_sameline()
+        if cxui_button("BRIGHT###hub_hud_bright", 74, CXUI.row_h) then
+            if type(chud_brightness_step) == "function" then
+                chud_brightness_step(0.1)
+            end
+        end
+        cxui_text("MODE " .. hud_mode, "small", CXUI.color.muted)
+        hub_sameline()
+        if cxui_button("CYCLE###hub_hud_declutter", 90, CXUI.row_h) then
+            if type(chud_declutter_toggle) == "function" then
+                chud_declutter_toggle()
+            end
+        end
+    end
+
+    local sim_hud = (tonumber(citationx_hud_on) or 0) > 0
+    cxui_text(sim_hud and "SIM HUD: ON" or "SIM HUD: OFF", "small",
+              sim_hud and CXUI.color.on or CXUI.color.dim)
+    hub_sameline()
+    if cxui_button("TOGGLE###hub_sim_hud", 110, CXUI.row_h) then
+        citationx_sim_hud_toggle()
     end
 
     cxui_spacing()
@@ -1676,10 +1716,10 @@ create_command("CitationXSuite/test_emergency",
 create_command("CitationXSuite/status_report",
     "CitationX Suite: write the active-system report to Log.txt",
     "citationx_status_report()", "", "")
-create_command("CitationXSuite/hud_toggle",
-    "CitationX Suite: toggle the Head-Up Display",
-    "citationx_hud_toggle()", "", "")
-add_macro("CitationX Suite: Head-Up Display", "citationx_hud_toggle()")
+create_command("CitationXSuite/sim_hud_toggle",
+    "CitationX Suite: toggle X-Plane's own HUD overlay",
+    "citationx_sim_hud_toggle()", "", "")
+add_macro("CitationX Suite: sim HUD overlay", "citationx_sim_hud_toggle()")
 
 -- FLOWS page: every control is a real command and a macro. Nothing is bound to
 -- a key or a controller button by the suite itself.

@@ -1,6 +1,96 @@
 # FlyWithLua / Citation X Suite — session context
 
-Last updated: 2026-12-01
+Last updated: 2026-12-03
+
+## Session handoff — 2026-12-03 (matte military livery + fighter HUD)
+
+**Status: both changes are installed and validated offline; neither has been seen in-sim yet.**
+
+Two requests:
+
+1. *"military plane livery are matte not shiny"*
+2. *"when i talk about a hud i mean the headup display from a fighterjet. the ziboplane has one
+   add that"* — so "HUD" in this project means a fighter combiner, not a panel and not the
+   realism window.
+
+### 1. Matte livery — the normal map's alpha, not the paint
+
+X-Plane's per-pixel gloss is the **alpha channel of the normal map** (the XP11 material model
+doc: 1.0 = most glossy, 0.0 = roughest; `NORMAL_METALNESS` only reinterprets the blue channel
+as base reflectance). Confirmed against the default C172: `glass_out_NRM.png` alpha ≈ 0.93 for
+the glass, `cockpit_NRM.png` ≈ 0.20 for the matte interior. The Citation X's own
+`objects/fuselage_wing/fuselage_NRM.png` averages **0.84 with most pixels at 0.98** — the
+executive paint is authored glossy, which is exactly why the grey military scheme still threw a
+hard white sun spot.
+
+`tools/livery_luftwaffe.py` grew `build_materials()` and `--stage materials`. It copies the
+stock RGB **bit for bit** (verified: `compare -metric AE` on the RGB-only images = 0) and
+multiplies only alpha by `MATTE_GLOSS = 0.22`. Installed:
+
+```
+liveries/Luftwaffe/objects/fuselage_wing/fuselage_NRM.png   4096²
+liveries/Luftwaffe/objects/engine/engine_NRM.png            2048²
+```
+
+Both are PNG RGBA (`png:color-type=6`, 8-bit). The wings share `fuselage_NRM.png`, so one
+override covers fuselage + both wings. `install()` no longer deletes stale NRMs; it calls
+`build_materials()`. **Needs Developer → Reload Aircraft** (a Lua reload never re-reads
+textures).
+
+Do not "fix" the shine by darkening the albedo: `GREY_LEVEL` stays 0.50. Matte is a material
+property.
+
+### 2. Fighter HUD — `Scripts/CitationX_03_HUD.lua`
+
+A green collimated combiner over the windshield, drawn in screen space and **conformal to the
+world**. It is a flight instrument, not a panel; it binds only read-only stock sim datarefs.
+
+- Prefix `CHUD` / `chud_*`. Loads third (after the ImGui kit / Control Center / EFB) and before
+  MasterSuite, so the hub can call it at build time.
+- `chud_project(elev, az)` turns a world direction into screen pixels: rotate by the camera's
+  own attitude (`sim/graphics/view/view_pitch|view_roll|view_heading`), then
+  `focal = (W/2)/tan(fov_h/2)` from `sim/graphics/view/field_of_view_deg`. The horizon is
+  therefore exact — `tests/smoke_hud.lua` asserts it lands on the screen centre line when
+  level and tilts at 30° bank.
+- Symbology: horizon + −80…+80° pitch ladder (5°/10°), flight-path marker at
+  `theta − alpha` / `psi − beta`, airspeed and altitude tapes + digital boxes, magnetic
+  heading tape + digital box, bank scale + pointer, G/Mach/radio-alt/VVI, ILS localizer and
+  glideslope deviations.
+- `CHUD_CONFIG` (combiner size, mount angle, ladder span, tape scale, brightness, declutter)
+  and `CHUD_STYLE` (green palette) hold every tunable. At 1080p / 60° FOV the combiner is
+  ~544×544 px; `mount_pitch = -1.4°` keeps the flight-path marker inside at approach AoA.
+- **Clipping matters.** Conformal segments are clipped to the combiner with Liang-Barsky
+  (`chud_seg_clip`). Without it the ladder draws straight across the glareshield and canopy.
+  Layout was checked by replaying the draw calls into an SVG/PNG offline; that preview is what
+  caught the tape-label collisions, the FPM falling outside the glass and the bank scale
+  reading as a second horizon.
+- Visibility gate: enabled (default **true**), `PLANE_ICAO == "C750"`, `view_is_external == 0`,
+  and the camera within 30° of the nose in both heading and pitch.
+- Hub CONTROL tab: HEAD-UP DISPLAY now drives this HUD — SHOW/HIDE, BRIGHT −/+, declutter
+  FULL/MIN — and X-Plane's own overlay keeps its own `SIM HUD` row.
+- Commands/macros: `CitationXSuite/hud_toggle|hud_on|hud_off|hud_brighter|hud_dimmer|hud_declutter`,
+  plus `CitationXSuite/sim_hud_toggle` for the sim overlay.
+- **Why not the sim's built-in HUD:** `sim/HUD/power_toggle` and
+  `sim/cockpit/electrical/HUD_on` exist and are still wired under SIM HUD, but X-Plane's HUD is
+  the *"forward with HUD" view* overlay — it is not drawn in the normal 3D cockpit, and I-HUD2
+  is not installed. A cockpit HUD therefore has to be drawn by the suite.
+- `citationx_hud_toggle()` in MasterSuite is now a shim over `chud_toggle()`. MasterSuite no
+  longer creates `CitationXSuite/hud_toggle`; the HUD script owns it, because two
+  `create_command` calls with the same name are an error.
+
+**Validation (2026-12-03):** `luac -p`; `check_datarefs` on every CitationX script;
+`check_kpcrew_modules C750`; `probe_load_order` → **174 bindings, 0 load failures, 0 binding
+problems**; `smoke_mastersuite`, `smoke_hud_toggles`, `smoke_realism`, `smoke_instructor`,
+`smoke_hud` (new) and `smoke_panel_geometry` (379 checks) all pass.
+
+**First things to check in-sim:**
+
+1. Luftwaffe: the fuselage is flat/chalky grey with no hard white highlight, and the cabin is
+   still grey — the matte maps must not have disturbed the interior overrides.
+2. HUD: it appears over the windshield on load; the horizon stays on the real horizon in turns
+   and climbs; the flight-path marker sits near the nose; nothing draws on the panel.
+3. If the combiner is too big or small, tune `CHUD_CONFIG.fov_w_deg` / `fov_h_deg`; if it sits
+   too high or low on the glareshield, tune `mount_pitch`; then reload Lua.
 
 ## Session handoff — 2026-12-01 (Luftwaffe livery: grey, interior, HUD/EFB on load)
 
@@ -70,8 +160,10 @@ liveries/Luftwaffe/Cessna_CitationX_icon11.png             800x450
 liveries/Luftwaffe/Cessna_CitationX_icon11_thumb.png       174x107
 ```
 
-No normal maps are shipped, so X-Plane uses the aircraft's genuine 8K `*_NRM` files. The
-previous (14:19) textures are in `_texture_backups/2026-12-01_luftwaffe_rebuild/`.
+No normal maps were shipped in the first build, so X-Plane used the aircraft's genuine 8K
+`*_NRM` files. **Superseded 2026-12-03:** the livery now ships matte `fuselage_NRM.png` and
+`engine_NRM.png` (see the session handoff at the top). The previous (14:19) textures are in
+`_texture_backups/2026-12-01_luftwaffe_rebuild/`.
 
 ### Rebuilding
 

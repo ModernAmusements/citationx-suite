@@ -14,11 +14,13 @@ into the atlas directly. It:
      grey plate, and
   5. renders a real 3D icon from the finished textures.
 
-Layout produced (all 8192 square except the icon):
+Layout produced (all 8192 square except the icon and the normal maps):
 
   <livery>/objects/fuselage_wing/fuselage.png     8K   fuselage + wings
   <livery>/objects/fuselage_wing/fuselage_LIT.png 8K   copied from plain white
+  <livery>/objects/fuselage_wing/fuselage_NRM.png 4K   matte finish override
   <livery>/objects/engine/engine.png              8K   nacelles
+  <livery>/objects/engine/engine_NRM.png          2K   matte finish override
   <livery>/Cessna_CitationX_icon11.png            800x450
   <livery>/Cessna_CitationX_icon11_thumb.png      174x107
 
@@ -26,6 +28,7 @@ Usage
 -----
   ./tools/livery_luftwaffe.py                 # full rebuild into the livery
   ./tools/livery_luftwaffe.py --stage design   # only re-render design layers
+  ./tools/livery_luftwaffe.py --stage materials # only the matte normal maps
   ./tools/livery_luftwaffe.py --work /tmp/lw   # keep intermediates visible
 
 Design notes (change these and re-run to restyle):
@@ -64,6 +67,7 @@ INTERIOR_TINT_PCT = "12%"
 INTERIOR_DARKEN = "1.02"
 TITLE_TEXT = "FLUGEREITSCHAFT"
 GREY_LEVEL = "0.50"        # 214-ish white base * 0.50 ~ KC-130J gunship grey
+MATTE_GLOSS = "0.22"       # normal-map alpha: 1.0 mirror, 0.0 chalk (military paint)
 CROSS_SIZE = 0.95          # wing cross, metres
 CROSS_SPAN = 6.90          # |x| station of the wing cross
 CROSS_CHORD = 13.55        # z of the wing cross (local mid chord)
@@ -352,15 +356,37 @@ class Builder:
         lit = self.plain("fuselage_wing/fuselage_LIT.dds")
         if os.path.exists(lit):
             self.magick(lit, "-depth", "8", os.path.join(fus_dir, "fuselage_LIT.png"))
-        # ship no normal maps: let X-Plane use the aircraft's genuine 8K NRMs
-        for stale in ("objects/fuselage_wing/fuselage_NRM.png",
-                      "objects/engine/engine_NRM.png"):
-            p = os.path.join(self.livery, stale)
-            if os.path.exists(p):
-                os.remove(p)
-                print("  removed stale", stale)
+        self.build_materials()
 
-    # -- 6. interior ---------------------------------------------------------
+    # -- 6. materials --------------------------------------------------------
+    def build_materials(self):
+        """Matte military finish.
+
+        X-Plane's per-pixel gloss lives in the alpha channel of the normal map
+        (1.0 = mirror, 0.0 = fully matte); the render is energy-conserving, so
+        dropping alpha is exactly what turns a glossy executive paint job into
+        chalky gunship paint. The stock Citation X plate is ~0.98 gloss, which
+        is why the grey scheme still showed a hard white sun spot. Only alpha is
+        rewritten: RGB carries the normals and base reflectance, so panel lines,
+        rivets and the windows keep catching the light. Wings share
+        `fuselage_NRM.png`, so this one override covers them too.
+        """
+        for objdir, base in (("fuselage_wing", "fuselage"), ("engine", "engine")):
+            src = os.path.join(self.aircraft, "objects", objdir, base + "_NRM.png")
+            if not os.path.exists(src):
+                print("  skip material (missing)", src)
+                continue
+            dst_dir = os.path.join(self.livery, "objects", objdir)
+            os.makedirs(dst_dir, exist_ok=True)
+            dst = os.path.join(dst_dir, base + "_NRM.png")
+            self.magick(src,
+                        "(", "+clone", "-alpha", "extract",
+                        "-evaluate", "multiply", MATTE_GLOSS, ")",
+                        "-compose", "copy-opacity", "-composite",
+                        "-depth", "8", "-define", "png:color-type=6", dst)
+            print("  material", os.path.relpath(dst, self.livery))
+
+    # -- 7. interior ---------------------------------------------------------
     def build_interior(self):
         """Grey military cabin: the airframe's current interior, desaturated to
         slate, darkened and given a low-frequency grime pass so it reads used."""
@@ -473,7 +499,7 @@ def main(argv=None):
     ap.add_argument("--res", type=int, default=8192, help="atlas resolution")
     ap.add_argument("--stage", default="all",
                     choices=["all", "stamps", "plate", "design", "bake", "composite",
-                             "install", "interior", "icon"])
+                             "install", "materials", "interior", "icon"])
     args = ap.parse_args(argv)
 
     b = Builder(args)
@@ -489,6 +515,8 @@ def main(argv=None):
         b.composite()
     if args.stage in ("all", "install"):
         b.install()
+    if args.stage == "materials":
+        b.build_materials()
     if args.stage in ("all", "interior"):
         b.build_interior()
     if args.stage in ("all", "icon"):

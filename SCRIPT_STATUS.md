@@ -1,9 +1,9 @@
-# Script status — 2026-12-01 (v3.0, all panels ImGui / Neo Grotesque REGULAR / square / orange accent, advisory EFB, 14 QRH scenarios, flight instructor)
+# Script status — 2026-12-03 (v3.0, all panels ImGui / Neo Grotesque REGULAR / square / orange accent, advisory EFB, fighter Head-Up Display, 14 QRH scenarios, flight instructor)
 
 Evidence: `Log.txt` last Lua cycle, `luac -p`, `tests/check_datarefs.lua`,
 `tests/check_kpcrew_modules.lua`, `tests/probe_load_order.lua`,
-`tests/smoke_mastersuite.lua`, `tests/smoke_hud_toggles.lua`, `tests/smoke_realism.lua`,
-`tests/smoke_instructor.lua`, `tests/smoke_panel_geometry.lua`,
+`tests/smoke_mastersuite.lua`, `tests/smoke_hud_toggles.lua`, `tests/smoke_hud.lua`,
+`tests/smoke_realism.lua`, `tests/smoke_instructor.lua`, `tests/smoke_panel_geometry.lua`,
 `tests/smoke_control_center.lua`, plus `tests/fwl_imgui_mock.lua` and
 `tests/fwl_imgui_capture.lua`. Every first-party panel is an ImGui builder: regular Neo
 Grotesque only, square corners, black field / white ink / grey hairlines, neon orange as the
@@ -20,6 +20,7 @@ checks, panel geometry 379 checks, all others passing.
 | `CitationX_00_ImGuiKit.lua` | ✅ tests | Shared ImGui kit, loaded second: `CXUI` palette and `cxui_*` primitives used by every panel. Square corners, regular Neo Grotesque only, orange primary accent with green/amber/red states. Owns the shared builder/close dispatchers, deferred visibility and stale-handle cleanup. No datarefs or commands. |
 | `CitationX_01_ControlCenter.lua` | ✅ tests | The only surface at load: a native-decoration ImGui window in Neo Grotesque (aliases in `fwl_prefs.ini`, TTFs in `Custom_Fonts/`). PANELS rows toggle the hub, realism panel, cabin, QRH, EFB, instructor and landing report through `SUITE_MODULES`; SHOW ALL / HIDE ALL, the axis monitor and two shortcuts sit below. No datarefs; hides itself off the C750. `tests/smoke_control_center.lua` checks 73 behaviours including square corners, regular-only fonts, palette, style stack balance and deferred visibility. |
 | `CitationX_02_EFB.lua` | ✅ tests | New 2026-12-01 at the user's request for a Zibo-style tablet. An advisory EFB launcher with PERFORMANCE, CHECKLIST, ROUTE, FUEL, NOTES and AVITAB pages; no telemetry HUD, no aircraft-systems readback and no invented datarefs or commands. The AVITAB page forwards to the hub's `citationx_avitab_*` functions. Registered in the Control Center and the hub; `CitationXSuite/efb_*` commands and macros jump to each page. Built by `smoke_panel_geometry.lua` in the same shared state as the other panels. |
+| `CitationX_03_HUD.lua` | ✅ tests | New 2026-12-03: the pilot's fighter Head-Up Display. A green combiner overlay drawn in screen space from the camera's attitude — conformal horizon and pitch ladder, flight-path marker, airspeed/altitude tapes, magnetic heading tape, bank scale, G/Mach/RA/VVI and ILS deviations. Clipped to the combiner, on at load for the C750, hidden off-type, in external views and when the view is >30° off the nose. `CitationXSuite/hud_*` commands, `sim_hud_toggle` for X-Plane's own overlay. `tests/smoke_hud.lua` pins the conformal horizon, bank rotation, gating, clamps and controls. |
 | `CitationX_MasterSuite.lua` | ✅ tests | v3.0 hub. `status report` says `input layer = mouse wheel -> ALT SEL`. **No `do_on_keystroke`, no wheel/button map, no axis-to-heading knob any more** — the only pilot input the suite reads is the mouse wheel: the thumbwheel (wheel 1) moves the heading bug and wheel 2 moves ALT SEL; the main wheel stays with X-Plane's view zoom. The wheel numbers and steps are configurable. Axis optimizer ON (pitch/roll deadzone + expo + smoothing, no key mapping), flight recorder, emergency generator, opt-in axis monitor, texture cycler (`sim/operation/next_livery`), AviTab app shortcuts, the EFB tablet row, and the ImGui hub window (tabs CONTROL / FLOWS, module rows, flow steps and the dark AXIS MONITOR section). `smoke_mastersuite.lua` pins the whole contract; `smoke_hud_toggles.lua` checks the registry; `smoke_panel_geometry.lua` builds every ImGui panel. |
 | `CitationX_FailureTrainer.lua` | ✅ tests | 14 QRH-style scenarios: engine fire L, generator L trip, bleed air L, boost pump L, flameout L, APU fire, hydraulic A/B, flap actuator, gear indication, APU fail-to-start, pitot/static, elevator trim runaway and slow cabin decompression, plus RANDOM. Every step self-checks against `sim/...` and `laminar/CitX/...`; `rel_flap_act` is written through XPLM because the Realism pack owns that writable binding. |
 | `CitationX_FlightInstructor.lua` | ✅ tests | New 2026-11-14; offline harnesses pass and the converted ImGui styling was visually confirmed 2026-11-22. 12 graded lessons in four sections: normal takeoff, rejected takeoff, engine failure at 400 ft, visual pattern, visual approach, crosswind, flaps-15 jam, ILS, RNAV, single-engine ILS, go-around and emergency descent. Menu → brief → flying → debrief, each item self-checked and held for a moment, Vref/VR/V2 from actual weight, best score in `CitationX_TrainingProgress.txt`. `SET ME UP` places and configures the aeroplane at the lesson start (threshold, final, downwind or FL350) from X-Plane's own apt.dat coordinates, and the brief shows weight, Vref/VR/V2, technique notes and the setup result. Three lessons inject their own failure through the QRH trainer and grade its real checklist state. `tests/smoke_instructor.lua` drives a clean ILS (100%), a bad run, the failure lifecycle and the panel; `docs/FLIGHT_TRAINING.md` is the written syllabus. |
@@ -130,10 +131,9 @@ measures and clears **every QRH scenario**, and draws the instructor in all four
 (221 checks).
 
 It also proves the MasterSuite overlay draws **nothing at all** when its control panel is
-switched off — there is no telemetry HUD and no C750 systems readback any more. At load the
-suite draws three surfaces: the realism panel, the Master Suite hub and the flight-instructor
-lesson list (bottom-right). Only the cabin and QRH panels are opened from the hub, and all
-five share the same MA dark shell.
+switched off — there is no telemetry panel and no C750 systems readback any more. The fighter
+Head-Up Display is a separate script (`CitationX_03_HUD.lua`) and a flight instrument, not a
+panel readback.
 
 This does not prove the panels *look* good — only that they are mathematically well formed.
 
@@ -158,5 +158,6 @@ export TMPDIR="$(mktemp -d)/"
 HOME="$TMPDIR" TMPDIR="$TMPDIR" luajit tests/smoke_mastersuite.lua Scripts/CitationX_MasterSuite.lua
 HOME="$TMPDIR" TMPDIR="$TMPDIR" luajit tests/smoke_hud_toggles.lua Scripts/CitationX_MasterSuite.lua
 HOME="$TMPDIR" TMPDIR="$TMPDIR" luajit tests/smoke_instructor.lua Scripts/CitationX_FlightInstructor.lua
+HOME="$TMPDIR" TMPDIR="$TMPDIR" luajit tests/smoke_hud.lua Scripts/CitationX_03_HUD.lua
 luajit tests/smoke_panel_geometry.lua
 ```
