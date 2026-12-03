@@ -29,8 +29,8 @@ CHUD_CONFIG = {
     brightness   = 0.85,      -- 0.15 .. 1.0
     declutter    = 1,         -- 1 = FULL, 0 = MINIMAL
     glass        = true,      -- faint green combiner tint behind the symbols
-    fov_w_deg    = 17.0,      -- combiner width, degrees
-    fov_h_deg    = 16.0,      -- combiner height, degrees
+    fov_w_deg    = 17.0,      -- combiner width, degrees (rect fallback)
+    fov_h_deg    = 16.0,      -- combiner height, degrees (rect fallback)
     mount_pitch  = -1.4,      -- combiner centre below the nose, degrees
     ladder_span  = 4.9,       -- half-width of the pitch ladder, degrees
     speed_tape_x = 7.6,       -- tape offset from boresight, degrees
@@ -39,6 +39,20 @@ CHUD_CONFIG = {
     kt_per_deg   = 24.0,      -- knots per degree of tape travel
     ft_per_deg   = 240.0,     -- feet per degree of tape travel
     max_off_deg  = 30.0,      -- hide when the view is further off the nose
+
+    -- Physical combiner in the cockpit, aircraft model frame (x right, y up,
+    -- z aft, origin at the nose). The symbology is clipped to this pane, so it
+    -- parallaxes like the glass in a fighter: lean left and the combiner slides
+    -- across the symbols. Size and position were derived from the seat, the
+    -- pilot model (eye y ~1.17, z ~3.10) and the glareshield top (y ~1.05).
+    parallax     = true,
+    physical     = true,      -- objects/HUD/hud_glass.obj is installed
+    mount_x      = -0.35,     -- captain's eye line
+    mount_y      = 1.155,     -- just above the glareshield
+    mount_z      = 2.62,      -- ~0.50 m ahead of the eye
+    mount_w      = 0.170,     -- combiner width, metres
+    mount_h      = 0.185,     -- combiner height, metres
+    mount_tilt   = 14.0,      -- top tilted aft toward the pilot, degrees
 }
 
 CHUD_STYLE = {
@@ -56,6 +70,12 @@ dataref("chud_cam_heading", "sim/graphics/view/view_heading",               "rea
 dataref("chud_fov_h",       "sim/graphics/view/field_of_view_deg",          "readonly")
 dataref("chud_fov_hx",      "sim/graphics/view/field_of_view_horizontal_deg", "readonly")
 dataref("chud_external",    "sim/graphics/view/view_is_external",           "readonly")
+dataref("chud_cam_x",       "sim/graphics/view/view_x",                     "readonly")
+dataref("chud_cam_y",       "sim/graphics/view/view_y",                     "readonly")
+dataref("chud_cam_z",       "sim/graphics/view/view_z",                     "readonly")
+dataref("chud_air_x",       "sim/flightmodel/position/local_x",             "readonly")
+dataref("chud_air_y",       "sim/flightmodel/position/local_y",             "readonly")
+dataref("chud_air_z",       "sim/flightmodel/position/local_z",             "readonly")
 
 dataref("chud_theta",       "sim/flightmodel/position/theta",               "readonly")
 dataref("chud_phi",         "sim/flightmodel/position/phi",                 "readonly")
@@ -81,7 +101,9 @@ dataref("chud_nav_v_on",    "sim/cockpit2/radios/indicators/nav1_display_vertica
 local chud_sw, chud_sh = 1920, 1080
 local chud_focal = 1000
 local chud_bx, chud_by = 960, 540     -- boresight (nose axis) on screen
-local chud_frame = {0, 0, 0, 0}
+local chud_frame = {0, 0, 0, 0}       -- combiner bounding box (fallback/rect)
+local chud_quad = nil                 -- projected combiner pane, 4 points
+local chud_quad_ccw = 1
 local chud_lines = {}
 
 local function chud_num(v, fallback)
@@ -134,9 +156,10 @@ local function chud_seg(x1, y1, x2, y2)
 end
 
 -- Conformal symbols are clipped to the combiner, exactly like the real glass:
--- the pitch ladder must not spill onto the panel or the canopy. Liang-Barsky
--- against chud_frame, which chud_draw_glass() fills first.
-local function chud_seg_clip(x1, y1, x2, y2)
+-- the pitch ladder must not spill onto the panel or the canopy. The combiner
+-- is a projected quad (a real pane in the cockpit), so clipping is Cyrus-Beck
+-- against its four edges; with the rect fallback it is plain Liang-Barsky.
+local function chud_clip_rect(x1, y1, x2, y2)
     local x0, y0 = chud_frame[1], chud_frame[2]
     local x3, y3 = chud_frame[3], chud_frame[4]
     local dx, dy = x2 - x1, y2 - y1
@@ -160,7 +183,64 @@ local function chud_seg_clip(x1, y1, x2, y2)
     chud_seg(x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy)
 end
 
+local function chud_clip_quad(x1, y1, x2, y2)
+    local poly = chud_quad
+    local dx, dy = x2 - x1, y2 - y1
+    local t0, t1 = 0, 1
+    local n = #poly
+    for i = 1, n do
+        local a = poly[i]
+        local b = poly[(i % n) + 1]
+        local ex, ey = b[1] - a[1], b[2] - a[2]
+        -- inward normal, corrected for the polygon's winding
+        local nx, ny = -ey * chud_quad_ccw, ex * chud_quad_ccw
+        local num = nx * (x1 - a[1]) + ny * (y1 - a[2])
+        local den = nx * dx + ny * dy
+        if den == 0 then
+            if num < 0 then return end
+        else
+            local t = -num / den
+            if den > 0 then
+                if t > t0 then t0 = t end
+            else
+                if t < t1 then t1 = t end
+            end
+            if t0 > t1 then return end
+        end
+    end
+    chud_seg(x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy)
+end
+
+local function chud_seg_clip(x1, y1, x2, y2)
+    if chud_quad then chud_clip_quad(x1, y1, x2, y2)
+    else chud_clip_rect(x1, y1, x2, y2) end
+end
+
+local function chud_quad_winding()
+    local area = 0
+    for i = 1, #chud_quad do
+        local a = chud_quad[i]
+        local b = chud_quad[(i % #chud_quad) + 1]
+        area = area + (a[1] * b[2] - b[1] * a[2])
+    end
+    chud_quad_ccw = (area >= 0) and 1 or -1
+end
+
 local function chud_inside(x, y)
+    if chud_quad then
+        local inside = false
+        local n = #chud_quad
+        local j = n
+        for i = 1, n do
+            local a, b = chud_quad[i], chud_quad[j]
+            if ((a[2] > y) ~= (b[2] > y))
+                and (x < (b[1] - a[1]) * (y - a[2]) / (b[2] - a[2]) + a[1]) then
+                inside = not inside
+            end
+            j = i
+        end
+        return inside
+    end
     return x >= chud_frame[1] and x <= chud_frame[3]
        and y >= chud_frame[2] and y <= chud_frame[4]
 end
@@ -215,25 +295,129 @@ local function chud_at(dx_deg, dy_deg)
 end
 
 -- --------------------------------------------------------------- FRAME -----
-local function chud_draw_glass()
-    local hw = chud_deg_px(CHUD_CONFIG.fov_w_deg * 0.5)
-    local hh = chud_deg_px(CHUD_CONFIG.fov_h_deg * 0.5)
-    chud_frame = {chud_bx - hw, chud_by - hh, chud_bx + hw, chud_by + hh}
+-- The physical combiner: four corners of a real pane bolted into the cockpit,
+-- transformed from the aircraft model frame (x right, y up, z aft) to the
+-- world, then projected through the camera. Because the camera position is
+-- part of the transform, leaning out of the seat slides the pane across the
+-- symbology exactly like a real HUD glass.
+local atan2 = math.atan2 or function(y, x)
+    if x > 0 then return math.atan(y / x) end
+    if x < 0 then return math.atan(y / x) + (y >= 0 and math.pi or -math.pi) end
+    return (y >= 0) and math.pi * 0.5 or -math.pi * 0.5
+end
 
-    if CHUD_CONFIG.glass then
-        chud_rect(chud_frame[1], chud_frame[2], chud_frame[3], chud_frame[4],
-                  CHUD_STYLE.glass)
+local function chud_mount_quad()
+    if not CHUD_CONFIG.parallax then return nil end
+    local ax = chud_num(chud_air_x)
+    local ay = chud_num(chud_air_y)
+    local az = chud_num(chud_air_z)
+    local ex = chud_num(chud_cam_x)
+    local ey = chud_num(chud_cam_y)
+    local ez = chud_num(chud_cam_z)
+    if ax == 0 and ay == 0 and az == 0 then return nil end
+    if ex == 0 and ey == 0 and ez == 0 then return nil end
+
+    local psi = math.rad(chud_num(chud_psi))
+    local the = math.rad(chud_num(chud_theta))
+    local phi = math.rad(chud_num(chud_phi))
+    local tilt = math.rad(chud_num(CHUD_CONFIG.mount_tilt, 0))
+    local cp, sp = math.cos(psi), math.sin(psi)
+    local ct, st = math.cos(the), math.sin(the)
+    local cr, sr = math.cos(phi), math.sin(phi)
+    local upy, upz = math.cos(tilt), math.sin(tilt)
+
+    local hw = chud_num(CHUD_CONFIG.mount_w, 0.17) * 0.5
+    local hh = chud_num(CHUD_CONFIG.mount_h, 0.185) * 0.5
+    local mx = chud_num(CHUD_CONFIG.mount_x)
+    local my = chud_num(CHUD_CONFIG.mount_y)
+    local mz = chud_num(CHUD_CONFIG.mount_z)
+
+    local signs = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
+    local poly = {}
+    for i = 1, 4 do
+        local sx, sy = signs[i][1], signs[i][2]
+        local bx = mx + sx * hw
+        local by = my + sy * hh * upy
+        local bz = mz + sy * hh * upz
+        -- body -> world: pitch, then roll, then heading
+        local y1 = by * ct - bz * st
+        local z1 = by * st + bz * ct
+        local x2 = bx * cr + y1 * sr
+        local y2 = -bx * sr + y1 * cr
+        local z2 = z1
+        local wx = ax + cp * x2 - sp * z2
+        local wy = ay + y2
+        local wz = az + sp * x2 + cp * z2
+        local dx, dy, dz = wx - ex, wy - ey, wz - ez
+        local horiz = math.sqrt(dx * dx + dz * dz)
+        if horiz < 1e-6 then return nil end
+        local elev = math.deg(atan2(dy, horiz))
+        local azm = math.deg(atan2(dx, -dz))
+        local px, py = chud_project(elev, azm)
+        if not px then return nil end
+        poly[i] = {px, py}
+    end
+    return poly
+end
+
+local function chud_draw_glass()
+    local x0, y0, x1, y1 = chud_frame[1], chud_frame[2], chud_frame[3], chud_frame[4]
+
+    -- With the aircraft's real combiner pane installed (tools/hud_glass.py) the
+    -- bezel is 3D geometry, so only a hairline goes on top: it keeps the HUD
+    -- legible if the object ever fails to load, and traces the same quad.
+    if CHUD_CONFIG.physical and chud_quad then
+        for i = 1, 4 do
+            local a = chud_quad[i]
+            local b = chud_quad[(i % 4) + 1]
+            chud_seg(a[1], a[2], b[1], b[2])
+        end
+        chud_flush({CHUD_STYLE.green[1], CHUD_STYLE.green[2], CHUD_STYLE.green[3],
+                    0.16 * (CHUD_STYLE.green[4] / 0.92)}, 1)
+        return
     end
 
-    -- Four corner brackets: enough to read the combiner, no heavy box.
-    local arm = math.max(10, hw * 0.10)
-    local x0, y0, x1, y1 = chud_frame[1], chud_frame[2], chud_frame[3], chud_frame[4]
-    local t = 1
-    chud_seg(x0, y1 - arm, x0, y1)      chud_seg(x0, y1, x0 + arm, y1)
-    chud_seg(x1 - arm, y1, x1, y1)      chud_seg(x1, y1, x1, y1 - arm)
-    chud_seg(x0, y0, x0 + arm, y0)      chud_seg(x0, y0, x0, y0 + arm)
-    chud_seg(x1 - arm, y0, x1, y0)      chud_seg(x1, y0, x1, y0 + arm)
-    chud_flush(CHUD_STYLE.dim, t)
+    if CHUD_CONFIG.glass then
+        if chud_quad then
+            glColor4f(CHUD_STYLE.glass[1], CHUD_STYLE.glass[2], CHUD_STYLE.glass[3],
+                      CHUD_STYLE.glass[4])
+            glBegin_QUADS()
+            for i = 1, 4 do glVertex2f(chud_quad[i][1], chud_quad[i][2]) end
+            glEnd()
+        else
+            chud_rect(x0, y0, x1, y1, CHUD_STYLE.glass)
+        end
+    end
+
+    if chud_quad then
+        -- Thin outline plus brighter corner brackets: a physical bezel.
+        for i = 1, 4 do
+            local a = chud_quad[i]
+            local b = chud_quad[(i % 4) + 1]
+            chud_seg(a[1], a[2], b[1], b[2])
+        end
+        chud_flush(CHUD_STYLE.dim, 1)
+
+        for i = 1, 4 do
+            local a = chud_quad[i]
+            local prev = chud_quad[((i - 2) % 4) + 1]
+            local nextp = chud_quad[(i % 4) + 1]
+            local arm = 0.18
+            chud_seg(a[1], a[2],
+                     a[1] + (prev[1] - a[1]) * arm, a[2] + (prev[2] - a[2]) * arm)
+            chud_seg(a[1], a[2],
+                     a[1] + (nextp[1] - a[1]) * arm, a[2] + (nextp[2] - a[2]) * arm)
+        end
+        chud_flush(CHUD_STYLE.green, 2)
+    else
+        -- Rect fallback: four corner brackets, no heavy box.
+        local arm = math.max(10, (x1 - x0) * 0.10)
+        chud_seg(x0, y1 - arm, x0, y1)      chud_seg(x0, y1, x0 + arm, y1)
+        chud_seg(x1 - arm, y1, x1, y1)      chud_seg(x1, y1, x1, y1 - arm)
+        chud_seg(x0, y0, x0 + arm, y0)      chud_seg(x0, y0, x0, y0 + arm)
+        chud_seg(x1 - arm, y0, x1, y0)      chud_seg(x1, y0, x1, y0 + arm)
+        chud_flush(CHUD_STYLE.dim, 1)
+    end
 end
 
 -- ------------------------------------------------------------ ATTITUDE -----
@@ -516,13 +700,35 @@ function chud_draw()
     if fov < 10 or fov > 140 then fov = 60 end
     chud_focal = (chud_sw * 0.5) / math.tan(math.rad(fov) * 0.5)
 
-    -- Boresight: the aircraft's nose axis, projected through the camera, with
-    -- the combiner mounted a little above it (real HUDs bias their optical
-    -- axis up so the flight-path marker stays visible at approach AoA).
+    -- Boresight: the aircraft's nose axis, projected through the camera. With
+    -- the physical combiner the optics centre on the pane instead, so the tapes
+    -- and bank scale stay inside the glass.
     chud_bx, chud_by = chud_project(
         chud_num(chud_theta) + chud_num(CHUD_CONFIG.mount_pitch, 0),
         chud_num(chud_psi))
     if not chud_bx then return end
+    local hw = chud_deg_px(CHUD_CONFIG.fov_w_deg * 0.5)
+    local hh = chud_deg_px(CHUD_CONFIG.fov_h_deg * 0.5)
+    chud_quad = nil
+    chud_frame = {chud_bx - hw, chud_by - hh, chud_bx + hw, chud_by + hh}
+
+    local quad = chud_mount_quad()
+    if quad then
+        chud_quad = quad
+        chud_quad_winding()
+        local sx, sy = 0, 0
+        local x0, y0, x1, y1 = 1e9, 1e9, -1e9, -1e9
+        for i = 1, 4 do
+            sx = sx + quad[i][1]
+            sy = sy + quad[i][2]
+            x0 = math.min(x0, quad[i][1])
+            x1 = math.max(x1, quad[i][1])
+            y0 = math.min(y0, quad[i][2])
+            y1 = math.max(y1, quad[i][2])
+        end
+        chud_bx, chud_by = sx / 4, sy / 4
+        chud_frame = {x0, y0, x1, y1}
+    end
 
     local b = chud_clamp(chud_num(CHUD_CONFIG.brightness, 0.85), 0.15, 1.0)
     CHUD_STYLE.green[4] = 0.92 * b

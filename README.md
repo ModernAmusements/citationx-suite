@@ -68,7 +68,7 @@ transplant is backed up. **The textures themselves live in the aircraft mod**
 | `Scripts/CitationX_00_ImGuiKit.lua` | Shared ImGui kit, loaded second: the `CXUI` palette and `cxui_*` primitives. Square corners, regular Neo Grotesque only, black field / white ink / grey hairlines, neon orange as the primary accent, and green/amber/red only as states. It also owns the safe window lifecycle: builders are dispatched through the kit, visibility changes made from inside a builder are deferred, and stale window handles are dropped on native close. No datarefs, commands or callbacks of its own. |
 | `Scripts/CitationX_01_ControlCenter.lua` | ImGui Control Center: the one surface shown at load. Rows open or close the hub, realism, cabin, QRH, EFB, instructor and landing-report panels; SHOW ALL / HIDE ALL, the axis monitor and two shortcuts sit below. Uses the existing `SUITE_MODULES` mapping, binds no datarefs, and hides itself off the C750. |
 | `Scripts/CitationX_02_EFB.lua` | Zibo-style advisory EFB tablet: an app launcher with PERFORMANCE, CHECKLIST, ROUTE, FUEL, NOTES and AVITAB pages. It is a planning surface only — no telemetry HUD, no airspeed/altitude/EICAS readback and no duplicate aircraft-system annunciators. The AVITAB page forwards to the same `citationx_avitab_*` commands the hub uses. No datarefs are bound here. |
-| `Scripts/CitationX_03_HUD.lua` | The fighter **Head-Up Display**: a green collimated combiner overlay over the windshield, drawn in screen space from the camera's own attitude. Horizon and a -80…+80° flight-path-conformal pitch ladder, flight-path marker, airspeed/altitude boxes with tapes, magnetic heading tape, bank scale, G/Mach/radio-altitude/VSI and ILS localizer/glideslope. Only on the C750, only in cockpit views near the nose. Toggle, brightness and declutter from the hub or `CitationXSuite/hud_*`. X-Plane's own HUD overlay (`sim/HUD/power_toggle`) stays separately available as `CitationXSuite/sim_hud_toggle`. |
+| `Scripts/CitationX_03_HUD.lua` | The fighter **Head-Up Display**: a green collimated combiner overlay over the windshield, drawn in screen space from the camera's own attitude. Horizon and a -80…+80° flight-path-conformal pitch ladder, flight-path marker, airspeed/altitude boxes with tapes, magnetic heading tape, bank scale, G/Mach/radio-altitude/VSI and ILS localizer/glideslope. The symbols are clipped to a **real 3D combiner pane** installed in the aircraft (`objects/HUD/hud_glass.obj`, attached as `_obja/28` by `tools/hud_glass.py`), so the glass parallaxes as you move your head. Only on the C750, only in cockpit views near the nose. Toggle, brightness and declutter from the hub or `CitationXSuite/hud_*`. X-Plane's own HUD overlay (`sim/HUD/power_toggle`) stays separately available as `CitationXSuite/sim_hud_toggle`. |
 | `Scripts/CitationX_MasterSuite.lua` | The hub. Axis optimizer (pitch/roll deadzone, expo, smoothing), 1 Hz flight recorder CSV, simulated bleed-air/pressurization emergency, opt-in axis monitor, aircraft texture cycler (X-Plane's own next/previous livery), AviTab app shortcuts, and the ImGui hub window (CONTROL / FLOWS tabs plus the dark AXIS MONITOR section). The thumbwheel moves the heading bug and wheel 2 moves ALT SEL; the main wheel stays with X-Plane's view zoom. Taxi and landing lights are published as commands. No keystrokes, no button map, no telemetry HUD. |
 | `Scripts/CitationX_FailureTrainer.lua` | 14 QRH-style failure scenarios (engine fire, generator trip, bleed air, boost pump, flameout, APU fire, hydraulic A/B, flap actuator, gear indication, APU fail-to-start, pitot/static, trim runaway, cabin decompression) with checklists that self-check against the aircraft's own datarefs. |
 | `Scripts/CitationX_FlightInstructor.lua` | 12 graded lessons in four sections (departure, pattern & landing, instrument, emergency), each with a written brief and a sim setup, graded against the sim's own datarefs and held for a moment so a lucky frame does not score. Speeds from actual weight; best score per lesson in `CitationX_TrainingProgress.txt`; three lessons inject their own failure through the QRH trainer. Written syllabus: [`docs/FLIGHT_TRAINING.md`](docs/FLIGHT_TRAINING.md). |
@@ -172,6 +172,25 @@ view, so it is kept as a separate convenience, not as the pilot's HUD.
 Tuning lives in `CHUD_CONFIG` (combiner size, mount angle, ladder span, tape scale, brightness,
 declutter); `CHUD_STYLE` holds the green palette. `tests/smoke_hud.lua` checks the registration,
 the conformal horizon, the bank rotation, the gating and the controls.
+
+### The 3D combiner
+
+The glass the symbology sits on is a real object in the cockpit, not a painted rectangle:
+`tools/hud_glass.py` writes `objects/HUD/hud_glass.obj` (one 170 × 185 mm `BLEND_GLASS` pane,
+tilted 14° back, with a metal bezel texture) and attaches it to the aircraft as `_obja/28`. The
+Lua HUD projects that pane's four corners from the aircraft's own frame and clips the symbols to
+the projected quad, so the combiner slides across the symbology when you lean — the symbology
+stays fixed in the world, exactly like a HUD at infinity.
+
+```sh
+python3 tools/hud_glass.py            # build + attach (ACF backed up once)
+python3 tools/hud_glass.py --remove   # detach the object
+```
+
+The mount numbers (`mount_x/y/z/w/h/tilt`) exist in both `CHUD_CONFIG` and the tool and must
+match. A Developer → Reload Aircraft is required for the pane to appear; a Lua reload only
+reloads the symbology. With `CHUD_CONFIG.physical = true` the overlay draws only a hairline on
+the pane, so a missing object still leaves a visible combiner edge.
 
 ## Flight training
 

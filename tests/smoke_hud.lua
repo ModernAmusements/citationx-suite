@@ -27,7 +27,8 @@ PLANE_ICAO = "C750"
 
 local logs, commands, macros, toasts = {}, {}, {}, {}
 local draw_cb = nil
-local segs, texts, rects = {}, {}, {}
+local segs, texts, rects, quadpts = {}, {}, {}, {}
+local prim = nil
 
 function dataref(name, path, mode, index)
   _G[name] = 0
@@ -56,9 +57,13 @@ function command_once() end
 function glColor4f() end
 function glRectf(x0, y0, x1, y1) rects[#rects + 1] = { x0, y0, x1, y1 } end
 function glLineWidth() end
-function glBegin_LINES() end
-function glEnd() end
-function glVertex2f(x, y) segs[#segs + 1] = { x, y } end
+function glBegin_LINES() prim = "lines" end
+function glBegin_QUADS() prim = "quads" end
+function glEnd() prim = nil end
+function glVertex2f(x, y)
+  if prim == "lines" then segs[#segs + 1] = { x, y }
+  elseif prim == "quads" then quadpts[#quadpts + 1] = { x, y } end
+end
 
 function draw_string() end
 function draw_string_Helvetica_10(x, y, t) texts[#texts + 1] = tostring(t) end
@@ -74,7 +79,7 @@ dofile(script)
 for i, r in ipairs(rects) do rects[i] = r end
 
 local function reset()
-  segs, texts, rects = {}, {}, {}
+  segs, texts, rects, quadpts = {}, {}, {}, {}
 end
 
 local function drawn()
@@ -183,6 +188,51 @@ check(chud_state() == ((CHUD_CONFIG.declutter == 1) and "FULL" or "MIN"),
       "chud_state reports the mode")
 
 check(#macros >= 4, "registers the HUD macros", #macros)
+
+-- ---------------------------------------------- physical combiner (parallax)
+-- With the aircraft and camera placed in world space, the combiner must be a
+-- four-point pane, and leaning the head must slide it across the symbology.
+chud_theta, chud_phi, chud_psi = 0, 0, 0
+chud_cam_pitch, chud_cam_roll, chud_cam_heading = 0, 0, 0
+chud_air_x, chud_air_y, chud_air_z = 1000, 100, 500
+chud_cam_x = 1000 + CHUD_CONFIG.mount_x
+chud_cam_y = 100 + 1.170
+chud_cam_z = 500 + 3.100
+CHUD_CONFIG.enabled = true
+CHUD_CONFIG.parallax = true
+CHUD_CONFIG.physical = false   -- draw the fill so the pane can be measured
+CHUD_CONFIG.glass = true
+
+reset()
+draw_cb()
+check(#quadpts == 4, "combiner is a four-point 3D pane", #quadpts)
+local quad_cx = 0
+for i = 1, 4 do quad_cx = quad_cx + quadpts[i][1] end
+if #quadpts == 4 then quad_cx = quad_cx / 4 end
+
+chud_cam_x = chud_cam_x - 0.05            -- lean left
+reset()
+draw_cb()
+local lean_cx = 0
+if #quadpts == 4 then
+  for i = 1, 4 do lean_cx = lean_cx + quadpts[i][1] end
+  lean_cx = lean_cx / 4
+end
+check(#quadpts == 4 and (lean_cx - quad_cx) > 40,
+      "leaning left slides the combiner right", lean_cx - quad_cx)
+
+CHUD_CONFIG.parallax = false
+reset()
+draw_cb()
+check(#quadpts == 0 and #rects > 0,
+      "parallax can be switched off (rect fallback)")
+CHUD_CONFIG.parallax = true
+CHUD_CONFIG.physical = true
+
+reset()
+draw_cb()
+check(#quadpts == 0 and #segs > 0,
+      "installed combiner leaves only a hairline overlay")
 
 print("")
 if fails == 0 then

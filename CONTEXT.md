@@ -4,7 +4,9 @@ Last updated: 2026-12-03
 
 ## Session handoff — 2026-12-03 (matte military livery + fighter HUD)
 
-**Status: both changes are installed and validated offline; neither has been seen in-sim yet.**
+**Status: both changes are installed and validated offline; neither has been seen in-sim yet.
+The HUD combiner is now real 3D geometry in the aircraft (2026-12-04), so it needs a Developer →
+Reload Aircraft, not just a Lua reload.**
 
 Two requests:
 
@@ -57,23 +59,41 @@ world**. It is a flight instrument, not a panel; it binds only read-only stock s
   heading tape + digital box, bank scale + pointer, G/Mach/radio-alt/VVI, ILS localizer and
   glideslope deviations.
 - `CHUD_CONFIG` (combiner size, mount angle, ladder span, tape scale, brightness, declutter)
-  and `CHUD_STYLE` (green palette) hold every tunable. At 1080p / 60° FOV the combiner is
-  ~544×544 px; `mount_pitch = -1.4°` keeps the flight-path marker inside at approach AoA.
-- **Clipping matters.** Conformal segments are clipped to the combiner with Liang-Barsky
-  (`chud_seg_clip`). Without it the ladder draws straight across the glareshield and canopy.
-  Layout was checked by replaying the draw calls into an SVG/PNG offline; that preview is what
-  caught the tape-label collisions, the FPM falling outside the glass and the bank scale
-  reading as a second horizon.
+  and `CHUD_STYLE` (green palette) hold every tunable.
+- **The combiner is a real 3D pane in the cockpit** (2026-12-04). `tools/hud_glass.py` writes
+  `objects/HUD/hud_glass.obj` (one `BLEND_GLASS` quad, 170 × 185 mm, tilted 14° back) plus a
+  512² RGBA bezel texture, and attaches it to the ACF as `_obja/28` (`_obj_flags 8195`, the
+  same flag the F-14 and Zibo use for their HUD glass). The ACF is backed up once as
+  `Cessna_CitationX.acf.bak-hudglass`; `--remove` detaches it. Mount constants
+  (`mount_x/y/z/w/h/tilt`, aircraft model frame: x right, y up, z aft, origin at the nose)
+  **must match between the tool and `CHUD_CONFIG`**. The housing sits at x −0.35, y 1.155,
+  z 2.62 — on the captain's eye line, just over the glareshield (panel top y ≈ 1.04, eye
+  y ≈ 1.17, z ≈ 3.10, from the seat and pilot model).
+- **Parallax.** `chud_mount_quad()` transforms the four pane corners from the aircraft body
+  frame to the world using `local_x/y/z` + theta/phi/psi, subtracts the camera position
+  (`view_x/y/z`), and projects them through the same camera attitude. Leaning out of the seat
+  therefore slides the combiner across the symbology like real glass, while the symbology
+  itself stays fixed in the world (it is at infinity). `CHUD_CONFIG.parallax` turns it off.
+- **Clipping matters.** Conformal segments are clipped to the projected quad with Cyrus-Beck
+  (`chud_clip_quad`), or to the old screen rect with Liang-Barsky when parallax is off. Without
+  it the ladder draws straight across the glareshield and canopy. Layout was checked by
+  replaying the draw calls into an SVG/PNG offline; that preview is what caught the tape-label
+  collisions, the FPM falling outside the glass and the bank scale reading as a second horizon.
+- The Lua overlay keeps only a 1 px hairline on the pane (`CHUD_CONFIG.physical = true`); the
+  bezel, tint and reflections are the 3D object. If the object ever fails to load the hairline
+  still shows where the combiner is.
 - Visibility gate: enabled (default **true**), `PLANE_ICAO == "C750"`, `view_is_external == 0`,
   and the camera within 30° of the nose in both heading and pitch.
-- Hub CONTROL tab: HEAD-UP DISPLAY now drives this HUD — SHOW/HIDE, BRIGHT −/+, declutter
-  FULL/MIN — and X-Plane's own overlay keeps its own `SIM HUD` row.
+- Hub CONTROL tab: HEAD-UP DISPLAY drives this HUD — SHOW/HIDE, BRIGHT −/+, declutter FULL/MIN
+  — and X-Plane's own overlay keeps its own `SIM HUD` row.
 - Commands/macros: `CitationXSuite/hud_toggle|hud_on|hud_off|hud_brighter|hud_dimmer|hud_declutter`,
   plus `CitationXSuite/sim_hud_toggle` for the sim overlay.
-- **Why not the sim's built-in HUD:** `sim/HUD/power_toggle` and
-  `sim/cockpit/electrical/HUD_on` exist and are still wired under SIM HUD, but X-Plane's HUD is
-  the *"forward with HUD" view* overlay — it is not drawn in the normal 3D cockpit, and I-HUD2
-  is not installed. A cockpit HUD therefore has to be drawn by the suite.
+- **The sim's built-in 3D HUD** is a separate mechanism: an object with `ATTR_hud_glass` plus
+  `acf/_hud_fov_*` (the F-14 Tomcat ships exactly that). The C750 has no such pane; the suite
+  deliberately uses `BLEND_GLASS` without `ATTR_hud_glass` so the physical combiner always
+  renders. If the pilot wants X-Plane's own symbology on the glass later, add `ATTR_hud_glass`
+  to the pane and set `_hud_fov_left/right/top/bottom_rat` — but that is a second HUD, not a
+  replacement for this one.
 - `citationx_hud_toggle()` in MasterSuite is now a shim over `chud_toggle()`. MasterSuite no
   longer creates `CitationXSuite/hud_toggle`; the HUD script owns it, because two
   `create_command` calls with the same name are an error.
@@ -89,8 +109,13 @@ problems**; `smoke_mastersuite`, `smoke_hud_toggles`, `smoke_realism`, `smoke_in
    still grey — the matte maps must not have disturbed the interior overrides.
 2. HUD: it appears over the windshield on load; the horizon stays on the real horizon in turns
    and climbs; the flight-path marker sits near the nose; nothing draws on the panel.
-3. If the combiner is too big or small, tune `CHUD_CONFIG.fov_w_deg` / `fov_h_deg`; if it sits
-   too high or low on the glareshield, tune `mount_pitch`; then reload Lua.
+3. **The combiner pane** should be a physical bezel floating just over the glareshield, with the
+   green symbology inside it. Lean left/right: the pane slides across the symbols. If the pane
+   is too high, low, forward or wide, change `mount_*` in **both** `CHUD_CONFIG` and
+   `tools/hud_glass.py`, re-run the tool, then *Developer → Reload Aircraft*.
+4. `CHUD_CONFIG.physical = false` restores the painted tint/brackets if the object is missing.
+5. If the symbology is too big or small inside the pane, tune `CHUD_CONFIG.fov_w_deg` /
+   `fov_h_deg` (rect fallback) or the tape/ladder spacing; then reload Lua.
 
 ## Session handoff — 2026-12-01 (Luftwaffe livery: grey, interior, HUD/EFB on load)
 
