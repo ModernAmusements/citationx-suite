@@ -15,15 +15,15 @@ bake needed for the airframe art.
 
 What was done:
 
-- **Deep grey.** Desaturated, 6 % cool tint, multiplied by **0.35** (the V2 base is #F2F3F2, so
-  the paint lands around #505458 — deeper than the old `GREY_LEVEL 0.50`). Pixels with
+- **Deep grey.** Desaturated, 6 % cool tint, multiplied by **0.26** (the V2 base is #F2F3F2, so
+  the paint lands around #3F4246 — the pilot asked for deeper after the first 0.35 pass). Pixels with
   saturation > 12 % (the German flags, the red shield) are composited back at full colour, so
   the markings stay coloured. Output is 4096² RGB PNG (`png:color-type=2`, no alpha), installed
   as `liveries/Luftwaffe/objects/fuselage_wing/fuselage.png`. The atlas is now 4096 instead of
   8192 because that is the source resolution.
 - **Matte.** The existing `fuselage_NRM.png` (4096) and `engine_NRM.png` (2048) overrides from
   2026-12-03 are unchanged: normal-map alpha × 0.22 = chalky gloss. This is the whole matte fix.
-- **Engine.** Rebuilt from the plain-white plate at the same 0.35 level (`GREY_LEVEL 0.35`) and
+- **Engine.** Rebuilt from the plain-white plate at the same 0.26 level (`GREY_LEVEL 0.26`) and
   the existing `✠ GAF` nacelle design, so the nacelles no longer look lighter than the fuselage.
 - **Right-side text was mirrored.** The right-hand atlas island is authored mirrored; V2 had the
   text upright on it, so in 3D the right side read `LUFTWAFFE` / `GAF ✠ 012` / `012` backwards.
