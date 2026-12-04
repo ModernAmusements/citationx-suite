@@ -2,6 +2,30 @@
 
 Last updated: 2026-12-04
 
+## 2026-12-04 — suite windows lose X-Plane's native chrome
+
+The pilot reported that the hub/EFB/Control Center still had "default X-Plane styling".
+That was FlyWithLua decoration **1** on every `float_wnd_create` — X-Plane's native title bar,
+border and close button. Changed to decoration **2** (no decoration, but clicks are still
+captured) and the kit now draws its own header inside the ImGui content:
+
+- a flat dark title/drag button (left-aligned, `CCSmall`, muted ink) and a small `X` close
+  button, on `CXUI.color.surface` with the usual hover/pressed states and square corners;
+- dragging the header queues `float_wnd_set_position` by the mouse delta; the queue is flushed
+  by `cxui_flush_native()` from `do_every_frame`, never inside a builder (the 2026-12-01 crash
+  rule). Coordinates come from `float_wnd_get_geometry()` + `imgui.GetMousePos()`; a 2x/0.5x
+  unit mismatch is detected from the native vs ImGui window width and compensated;
+- the `X` queues `cxui_dispatch_close()` + `float_wnd_destroy()`, so the native window is
+  destroyed exactly like the old decorated close button and the panel recreates a fresh window
+  on the next open. Stale handles are dropped from the visibility/move/close queues;
+- `cxui_create_window()` stores the title in `CXUI.titles[wnd]`; the native
+  `float_wnd_set_title()` call is kept but no longer visible.
+
+Tests: `smoke_control_center.lua` now asserts decoration 2 and covers the header, the queued
+close and the deferred destroy (78 checks). Harnesses gained `IsItemActive`, `GetMousePos`,
+`GetContentSize`/`GetWindowSize`, `GetContentRegionAvail` stubs. All other smoke tests and
+`probe_load_order` still pass. Needs Reload all Lua scripts.
+
 ## Session handoff — 2026-12-04 (FUSULAGE V2: deep grey + matte)
 
 **Status: installed and validated offline; not yet seen in-sim. Needs Developer → Reload

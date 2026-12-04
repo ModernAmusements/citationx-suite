@@ -92,6 +92,13 @@ local function im_button(label)
 end
 function imgui.Button(label) return im_button(label) end
 function imgui.InvisibleButton(label) return im_button(label) end
+function imgui.IsItemActive() return false end
+function imgui.IsMouseDown() return false end
+function imgui.GetMousePos() return 0, 0 end
+function imgui.GetMouseDragDelta() return 0, 0 end
+function imgui.GetWindowPos() return 0, 0 end
+function imgui.GetWindowSize() return 400, 300 end
+function imgui.GetContentRegionAvail() return 400, 300 end
 
 -- Floating-window stubs. The converted panels create their ImGui window at
 -- load; harnesses that did not mock these need no-ops here. Existing harness

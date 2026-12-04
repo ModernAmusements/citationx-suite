@@ -59,7 +59,7 @@ function float_wnd_set_imgui_builder(wnd, name) wnd.builder = name end
 function float_wnd_set_onclose(wnd, name) wnd.onclose = name end
 function float_wnd_set_visible(wnd, on) wnd.visible = on end
 function float_wnd_bring_to_front(wnd) wnd.front = true end
-function float_wnd_destroy() end
+function float_wnd_destroy(w) if w then w.destroyed = true end end
 
 -- ------------------------------------------------------------- mock ImGui ----
 local captured = {
@@ -118,6 +118,13 @@ function imgui.ProgressBar() end
 function imgui.Spacing() end
 function imgui.Separator() end
 function imgui.SameLine() end
+function imgui.IsItemActive() return false end
+function imgui.IsMouseDown() return false end
+function imgui.GetMousePos() return 0, 0 end
+function imgui.GetMouseDragDelta() return 0, 0 end
+function imgui.GetWindowPos() return 0, 0 end
+function imgui.GetWindowSize() return 400, 300 end
+function imgui.GetContentRegionAvail() return 400, 300 end
 function imgui.Button(label, w, h)
   captured.buttons[#captured.buttons + 1] = { label = label, w = w, h = h }
   local id = label:match("###(.+)")
@@ -134,7 +141,7 @@ chunk()
 check(dataref_calls == 0, "the Control Center binds no datarefs", dataref_calls)
 check(#windows == 1, "one floating window is created at load", #windows)
 local wnd = windows[1]
-check(wnd.imgui == true and wnd.decoration == 1, "window uses native decoration and ImGui")
+check(wnd.imgui == true and wnd.decoration == 2, "undecorated ImGui window with suite chrome")
 check(wnd.title == "Citation X Control Center", "window has an Apple-style title", wnd.title)
 check(wnd.builder == "cxui_dispatch_build", "shared ImGui builder is registered", wnd.builder)
 check(wnd.onclose == "cxui_dispatch_close", "shared close dispatcher is registered", wnd.onclose)
@@ -325,6 +332,28 @@ check(#windows == 2 and windows[2] ~= wnd, "cc_open recreates a closed window")
 check(windows[2].builder == "cxui_dispatch_build", "reopened window gets the shared builder")
 check(CXUI.builders[windows[2]] == "cc_on_build", "reopened window maps to the Control Center builder")
 check(windows[2].front == true, "reopened window is brought to the front")
+
+-- ---------------------------------------------------------------- chrome ----
+-- The suite replaces X-Plane's native title bar with its own header: a
+-- title/drag button and a close button. Closing queues a destroy for the next
+-- frame instead of touching the native window from inside a builder.
+local cw = windows[2]
+reset_capture()
+cxui_dispatch_build(cw, 0, 0)
+local has_header, has_close = false, false
+for _, btn in ipairs(captured.buttons) do
+  if btn.label:find("###cxui_header_", 1, true) then has_header = true end
+  if btn.label:find("###cxui_close_", 1, true) then has_close = true end
+end
+check(has_header, "custom header draws a title/drag button")
+check(has_close, "custom header draws a close button")
+
+click_target = "cxui_close_" .. tostring(cw)
+cxui_dispatch_build(cw, 0, 0)
+check(#CXUI.deferred_close == 1, "close click is queued, not applied in the builder")
+cxui_flush_native()
+check(cw.destroyed == true, "flush destroys the native window")
+check(CXUI.builders[cw] == nil, "flush dispatches the close callback")
 
 print("")
 if fails == 0 then

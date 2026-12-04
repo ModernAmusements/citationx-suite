@@ -173,6 +173,13 @@ function M.setup(opts)
     local id = tostring(label):match("###(.+)")
     return id ~= nil and id == M.click_target
   end
+  function imgui.IsItemActive() return false end
+  function imgui.IsMouseDown() return false end
+  function imgui.GetMousePos() return 0, 0 end
+  function imgui.GetMouseDragDelta() return 0, 0 end
+  function imgui.GetWindowPos() return 0, 0 end
+  function imgui.GetWindowSize() return 400, 300 end
+  function imgui.GetContentRegionAvail() return 400, 300 end
 end
 
 -- --------------------------------------------------------------- loading ----

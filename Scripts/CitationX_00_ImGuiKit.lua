@@ -60,8 +60,12 @@ CXUI = {
     -- made while a builder is active are queued and flushed next frame.
     builders   = {},
     oncloses   = {},
+    titles     = {},
     in_builder = false,
     deferred_visibility = {},
+    deferred_moves = {},
+    deferred_close = {},
+    drag_last  = {},
 }
 
 -- --------------------------------------------------------------- IMGUI ENUM --
@@ -280,6 +284,99 @@ function cxui_end_style(s)
     cxui_pop_var(s.vars)
 end
 
+-- ------------------------------------------------------------ WINDOW CHROME --
+-- The suite used FlyWithLua decoration 1 (X-Plane's native title bar). The
+-- pilot asked for the X-Plane chrome to go away, so every window is created
+-- undecorated (mode 2: no decoration, but clicks are still captured) and this
+-- header is drawn instead: a flat dark strip with the window title, a drag
+-- area and a close button. Title text and drag live in the content area, so
+-- they follow the suite's palette and square-corner style.
+local function cxui_header(wnd)
+    if type(imgui) ~= "table" then return end
+    local title = tostring(CXUI.titles[wnd] or "")
+    local avail = 300
+    if type(imgui.GetContentRegionAvail) == "function" then
+        local ok, w = pcall(imgui.GetContentRegionAvail)
+        if ok and type(w) == "number" and w > 40 then avail = w end
+    end
+
+    local vars, colors = 0, 0
+    if cxui_push_var("FramePadding", 8, 4) then vars = vars + 1 end
+    if cxui_push_var("ItemSpacing", 6, 3) then vars = vars + 1 end
+    if cxui_push_var("FrameRounding", 0) then vars = vars + 1 end
+    -- Left-align the title inside its drag button; ignored by harnesses that
+    -- do not expose ButtonTextAlign.
+    if cxui_push_var("ButtonTextAlign", 0, 0.5) then vars = vars + 1 end
+    if cxui_push_color("Button", CXUI.color.surface) then colors = colors + 1 end
+    if cxui_push_color("ButtonHovered", CXUI.color.hover) then colors = colors + 1 end
+    if cxui_push_color("ButtonActive", CXUI.color.pressed) then colors = colors + 1 end
+    if cxui_push_color("Text", CXUI.color.muted) then colors = colors + 1 end
+    local font = cxui_push_font(CXUI.font.small)
+
+    if #title > 32 then title = title:sub(1, 31) .. "..." end
+    if type(imgui.Button) == "function" then
+        imgui.Button(title .. "###cxui_header_" .. tostring(wnd),
+                     math.max(60, avail - 30), 20)
+    end
+
+    -- Drag: while the header button is held, move the native window by the
+    -- mouse delta. Position changes are queued and applied by
+    -- cxui_flush_native() after the builder returns (native window calls
+    -- inside a builder are what crashed ImGui::ButtonEx on 2026-12-01).
+    local active = false
+    if type(imgui.IsItemActive) == "function" then
+        local ok, v = pcall(imgui.IsItemActive)
+        active = ok and v == true
+    end
+    if active then
+        local mx, my = 0, 0
+        if type(imgui.GetMousePos) == "function" then
+            local ok, px, py = pcall(imgui.GetMousePos)
+            if ok then mx, my = tonumber(px) or 0, tonumber(py) or 0 end
+        end
+        local last = CXUI.drag_last[wnd]
+        if last and type(float_wnd_get_geometry) == "function" then
+            -- Native boxels vs ImGui units: on a scaled display the two can
+            -- differ by the backing scale. Detect a 2x/0.5x mismatch once.
+            local scale = 1
+            if type(float_wnd_get_dimensions) == "function"
+                and type(imgui.GetWindowSize) == "function" then
+                local okn, nw = pcall(float_wnd_get_dimensions, wnd)
+                local oki, iw = pcall(imgui.GetWindowSize)
+                if okn and oki and tonumber(nw) and tonumber(iw) and iw > 0 then
+                    local r = nw / iw
+                    if r > 1.5 or r < 0.67 then scale = r end
+                end
+            end
+            local dx, dy = (mx - last[1]) * scale, (my - last[2]) * scale
+            if dx ~= 0 or dy ~= 0 then
+                local ok, l, top = pcall(float_wnd_get_geometry, wnd)
+                if ok and tonumber(l) then
+                    CXUI.deferred_moves[#CXUI.deferred_moves + 1] =
+                        { wnd = wnd, x = l + dx, y = top + dy }
+                end
+            end
+        end
+        CXUI.drag_last[wnd] = { mx, my }
+    else
+        CXUI.drag_last[wnd] = nil
+    end
+
+    if type(imgui.SameLine) == "function" then imgui.SameLine() end
+    local close = false
+    if type(imgui.Button) == "function" then
+        close = imgui.Button("X###cxui_close_" .. tostring(wnd), 22, 20)
+    end
+    if close then
+        CXUI.deferred_close[#CXUI.deferred_close + 1] = wnd
+    end
+    if type(imgui.Separator) == "function" then imgui.Separator() end
+
+    cxui_pop_font(font)
+    cxui_pop_color(colors)
+    cxui_pop_var(vars)
+end
+
 -- -------------------------------------------------------- WINDOW LIFECYCLE ----
 -- FlyWithLua calls a global builder by name between ImGui Begin/End. We route
 -- every suite window through one dispatcher so the kit always knows when a
@@ -289,6 +386,10 @@ function cxui_dispatch_build(wnd, x, y)
     local fn = type(name) == "string" and _G[name] or nil
     if type(fn) ~= "function" then return end
     CXUI.in_builder = true
+    local ok_hdr, err_hdr = pcall(cxui_header, wnd)
+    if not ok_hdr then
+        logMsg("Citation X Suite: header failed: " .. tostring(err_hdr))
+    end
     local ok, err = pcall(fn, wnd, x, y)
     CXUI.in_builder = false
     if not ok then
@@ -301,6 +402,8 @@ function cxui_dispatch_close(wnd)
     local name = CXUI.oncloses[wnd]
     CXUI.builders[wnd] = nil
     CXUI.oncloses[wnd] = nil
+    CXUI.titles[wnd] = nil
+    CXUI.drag_last[wnd] = nil
     CXUI.in_builder = false
 
     -- A queued hide for a window the user just closed is stale. FlyWithLua
@@ -308,6 +411,12 @@ function cxui_dispatch_close(wnd)
     local q = CXUI.deferred_visibility
     for i = #q, 1, -1 do
         if q[i].wnd == wnd then table.remove(q, i) end
+    end
+    for i = #CXUI.deferred_moves, 1, -1 do
+        if CXUI.deferred_moves[i].wnd == wnd then table.remove(CXUI.deferred_moves, i) end
+    end
+    for i = #CXUI.deferred_close, 1, -1 do
+        if CXUI.deferred_close[i] == wnd then table.remove(CXUI.deferred_close, i) end
     end
 
     if type(name) ~= "string" then return end
@@ -319,7 +428,9 @@ function cxui_dispatch_close(wnd)
 end
 
 -- Flushed by do_every_frame, which ImGuiKit registers before any panel loads.
--- No native window is ever hidden while a builder is still on the Lua stack.
+-- No native window is ever hidden, moved or destroyed while a builder is still
+-- on the Lua stack. Dragging the custom header and the header's close button
+-- both queue their native calls here.
 function cxui_flush_visibility()
     if CXUI.in_builder then return end
     local q = CXUI.deferred_visibility
@@ -336,6 +447,33 @@ function cxui_flush_visibility()
     end
 end
 
+function cxui_flush_native()
+    if CXUI.in_builder then return end
+
+    local moves = CXUI.deferred_moves
+    if #moves > 0 then
+        CXUI.deferred_moves = {}
+        if type(float_wnd_set_position) == "function" then
+            for _, m in ipairs(moves) do
+                if m.wnd and m.x and m.y then
+                    pcall(float_wnd_set_position, m.wnd, m.x, m.y)
+                end
+            end
+        end
+    end
+
+    local closes = CXUI.deferred_close
+    if #closes > 0 then
+        CXUI.deferred_close = {}
+        for _, wnd in ipairs(closes) do
+            cxui_dispatch_close(wnd)
+            if type(float_wnd_destroy) == "function" then
+                pcall(float_wnd_destroy, wnd)
+            end
+        end
+    end
+end
+
 -- Creates an ImGui floating window and returns it. The real builder/onclose
 -- names stay in CXUI maps; FlyWithLua receives the two dispatchers above.
 function cxui_create_window(w, h, title, builder, onclose, x, y)
@@ -343,10 +481,13 @@ function cxui_create_window(w, h, title, builder, onclose, x, y)
         logMsg("Citation X Suite: this FlyWithLua has no floating windows")
         return nil
     end
-    local wnd = float_wnd_create(w, h, 1, true)
+    -- Decoration 2: no X-Plane title bar, but clicks are still captured. The
+    -- suite draws its own header (cxui_header) instead.
+    local wnd = float_wnd_create(w, h, 2, true)
     if not wnd then return nil end
     CXUI.builders[wnd] = builder
     CXUI.oncloses[wnd] = onclose
+    CXUI.titles[wnd] = title
     if type(float_wnd_set_title) == "function" then
         float_wnd_set_title(wnd, title)
     end
@@ -375,4 +516,5 @@ end
 
 if type(do_every_frame) == "function" then
     do_every_frame("cxui_flush_visibility()")
+    do_every_frame("cxui_flush_native()")
 end

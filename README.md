@@ -110,7 +110,7 @@ your driver can only send a keystroke, bind that keystroke **in X-Plane** to the
 suite never reads a key.
 
 All suite panels share one look: **Neo Grotesque REGULAR** (no bold faces), **square corners**,
-a dark native window with grouped rows, and neutral state pills — green for ON, blue for
+a dark undecorated window with the suite's own header bar (title, drag, close) and grouped rows, plus neutral state pills — green for ON, blue for
 ACTIVE, grey for off. There is no orange accent anywhere. The font lives in `Custom_Fonts/`
 and is registered through `fwl_prefs.ini` (`CCBody`, `CCSmall`, plus `UseCustomFonts = 1` so
 the standalone landing-report window matches). FlyWithLua reloads the font atlas when you
