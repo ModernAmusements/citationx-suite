@@ -1119,6 +1119,14 @@ function citationx_texture_report()
     logMsg("Citation X Suite: texture = " .. livery_label(true))
 end
 
+-- Re-read the installed livery art while the sim is running. X-Plane caches
+-- textures, so a Lua reload never picks up a replaced PNG/DDS; the sim's own
+-- reload command is the supported path. Handy while iterating on a livery.
+function citationx_reload_art()
+    command_once("sim/operation/reload_aircraft")
+    toast("AIRCRAFT ART RELOADING")
+end
+
 -- ------------------------------------------------------------- AVITAB OPS ---
 -- Every AviTab command the suite forwards. AviTab is a separate plugin; if it
 -- is not installed these are silent no-ops plus a toast, never an error.
@@ -1720,6 +1728,10 @@ create_command("CitationXSuite/texture_next",
 create_command("CitationXSuite/texture_prev",
     "CitationX Suite: previous aircraft texture",
     "citationx_texture_prev()", "", "")
+create_command("CitationXSuite/reload_art",
+    "CitationX Suite: reload the current aircraft art (livery textures)",
+    "citationx_reload_art()", "", "")
+add_macro("Citation X Suite: reload livery art", "citationx_reload_art()")
 create_command("CitationXSuite/test_emergency",
     "CitationX Suite: preview the emergency warning",
     "citationx_test_emergency()", "", "")
