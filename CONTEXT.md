@@ -1,6 +1,43 @@
 # FlyWithLua / Citation X Suite — session context
 
-Last updated: 2026-12-03
+Last updated: 2026-12-04
+
+## Session handoff — 2026-12-04 (FUSULAGE V2: deep grey + matte)
+
+**Status: installed and validated offline; not yet seen in-sim. Needs Developer → Reload
+Aircraft.**
+
+The pilot painted a new atlas, `fusulage-2.png` (4096×4227 + a 129 px black bar at the top), and
+asked for it simply "deep grey and matte". The file **is atlas-aligned**: after cropping the
+black bar (`4096x4096+0+129`) its panel lines and windows match the stock
+`objects/fuselage_wing/fuselage.png` at RMSE 0.03, so it can be used directly — no projection
+bake needed for the airframe art.
+
+What was done:
+
+- **Deep grey.** Desaturated, 6 % cool tint, multiplied by **0.35** (the V2 base is #F2F3F2, so
+  the paint lands around #505458 — deeper than the old `GREY_LEVEL 0.50`). Pixels with
+  saturation > 12 % (the German flags, the red shield) are composited back at full colour, so
+  the markings stay coloured. Output is 4096² RGB PNG (`png:color-type=2`, no alpha), installed
+  as `liveries/Luftwaffe/objects/fuselage_wing/fuselage.png`. The atlas is now 4096 instead of
+  8192 because that is the source resolution.
+- **Matte.** The existing `fuselage_NRM.png` (4096) and `engine_NRM.png` (2048) overrides from
+  2026-12-03 are unchanged: normal-map alpha × 0.22 = chalky gloss. This is the whole matte fix.
+- **Engine.** Rebuilt from the plain-white plate at the same 0.35 level (`GREY_LEVEL 0.35`) and
+  the existing `✠ GAF` nacelle design, so the nacelles no longer look lighter than the fuselage.
+- **Right-side text was mirrored.** The right-hand atlas island is authored mirrored; V2 had the
+  text upright on it, so in 3D the right side read `LUFTWAFFE` / `GAF ✠ 012` / `012` backwards.
+  Fixed by horizontally flipping the text bounding boxes in place on that island (nose GAF,
+  LUFTWAFFE, rear GAF, fin `✠ 012`); both sides now read correctly. If V2 is repainted, mirror
+  the text on the right-side island or it will come back.
+- **White cross rims grey out.** The deep-grey pass treats the white outline as base paint, so
+  the Balkenkreuz is plain black on grey. The flags and shield keep their colour. If the rims
+  are wanted, paint them in the grey tone you want in V2 itself; a threshold mask cannot
+  separate a pure-white rim from the pure-white highlights in the paint kit.
+- Icon and thumb regenerated from the installed textures.
+
+Validation: side renders (both sides), top and bottom renders, icon. Still to confirm in-sim:
+the grey tone on the real fuselage, and that `fuselage.png` at 4096 is sharp enough.
 
 ## Session handoff — 2026-12-03 (matte military livery + fighter HUD)
 
