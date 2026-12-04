@@ -155,13 +155,21 @@ attitude, so they track the real world instead of sitting flat on the glass. It 
 for the C750 and hides itself in external views and whenever the view is more than 30° off the
 nose.
 
+Symbology: horizon + ±80° pitch ladder, flight-path marker, speed and altitude tapes with
+selected-altitude bug, magnetic heading tape with heading bug, bank scale, AoA/on-speed bracket,
+AP/AT mode annunciators, wind, master caution/warning, G/Mach/radio-altitude/VSI and ILS
+localizer/glideslope. Three declutter modes: **FULL**, **MIN** and **APPROACH** (ILS-focused).
+Brightness auto-dims at night, and a **HUD TEST** page lights every element (ILS zeroed) for
+alignment.
+
 The hub's **HEAD-UP DISPLAY** block holds every control:
 
 | Control | Command | Macro |
 | --- | --- | --- |
 | HUD SHOW / HIDE | `CitationXSuite/hud_toggle` (`hud_on`, `hud_off`) | `CitationX Suite: Head-Up Display (fighter)` |
 | Brightness ±10 % | `CitationXSuite/hud_brighter` / `hud_dimmer` | `HUD brighter` / `HUD dimmer` |
-| Declutter FULL / MIN | `CitationXSuite/hud_declutter` | `HUD declutter` |
+| Declutter FULL / MIN / APPROACH | `CitationXSuite/hud_declutter` | `HUD declutter` |
+| Symbology test page | `CitationXSuite/hud_test` | `HUD test page` |
 | X-Plane's own HUD overlay | `CitationXSuite/sim_hud_toggle` | `sim HUD overlay` |
 
 The overlay is clipped to the combiner so it never spills onto the panel or canopy. It binds

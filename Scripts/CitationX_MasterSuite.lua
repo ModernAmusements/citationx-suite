@@ -1569,9 +1569,13 @@ function citationx_on_build(wnd, x, y)
     cxui_section("HEAD-UP DISPLAY")
     local chud_ready = (type(CHUD_CONFIG) == "table")
     local hud_on = chud_ready and CHUD_CONFIG.enabled
-    local hud_mode = chud_ready and
-        (CHUD_CONFIG.declutter == 1 and "FULL" or "MIN") or "ABSENT"
-    cxui_text(hud_on and ("HUD: " .. hud_mode) or "HUD: OFF", "small",
+    local hud_mode = "ABSENT"
+    if chud_ready then
+        local d = CHUD_CONFIG.declutter or 1
+        hud_mode = (d == 0) and "MIN" or ((d == 2) and "APP" or "FULL")
+    end
+    local hud_shown = chud_ready and CHUD_CONFIG.test and "TEST" or hud_mode
+    cxui_text(hud_on and ("HUD: " .. hud_shown) or "HUD: OFF", "small",
               hud_on and CXUI.color.on or CXUI.color.dim)
     hub_sameline()
     if cxui_button(hud_on and "HIDE###hub_hud" or "SHOW###hub_hud", 110,
@@ -1599,6 +1603,12 @@ function citationx_on_build(wnd, x, y)
         if cxui_button("CYCLE###hub_hud_declutter", 90, CXUI.row_h) then
             if type(chud_declutter_toggle) == "function" then
                 chud_declutter_toggle()
+            end
+        end
+        hub_sameline()
+        if cxui_button("TEST###hub_hud_test", 60, CXUI.row_h) then
+            if type(chud_test_toggle) == "function" then
+                chud_test_toggle()
             end
         end
     end

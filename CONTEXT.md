@@ -2,6 +2,34 @@
 
 Last updated: 2026-12-04
 
+## 2026-12-04 — HUD symbology upgrade (all-in pass)
+
+The pilot asked to improve the HUD after the 3D combiner worked. Changes in
+`CitationX_03_HUD.lua`:
+
+- **Bigger/bolder:** ladder span 4.9° -> 5.8°, tapes at ±8.2°, tape length 3.8°,
+  bank scale radius 6.0°, 2 px thin / 3 px major lines, and a black offset
+  shadow behind every glyph (bitmap fonts cannot scale past 18 px, the shadow
+  is what makes them readable against the sky).
+- **New symbology:** selected-heading bug (diamond under the heading tape),
+  selected-altitude bug (diamond on the altitude tape), AoA/on-speed bracket
+  (`aoa_ref_deg`, turns amber when off-speed), AP/AT mode annunciators
+  (`autopilot_on`, `heading_mode`, `nav/approach/glideslope/alt-hold` status,
+  `autothrottle_on`), wind direction/speed, and blinking master caution/warning.
+- **Declutter:** 1 FULL, 0 MIN, 2 APPROACH. MIN = horizon, FPM, speed/alt,
+  heading, bank. APPROACH = full approach set with a larger, brighter ILS and
+  LOC/GS labels; no Mach/G/wind.
+- **Brightness:** `auto_brightness` scales the manual base by sun pitch
+  (0.55 at night -> 1.0 in daylight).
+- **HUD TEST:** `CHUD_CONFIG.test` forces FULL and a zeroed ILS page with a
+  `HUD TEST` caption, for alignment in-sim (`CitationXSuite/hud_test`).
+- Hub: the MODE row now shows FULL/MIN/APP (or TEST) and has a TEST button.
+
+New datarefs are all stock: heading/altitude dials, AP modes/status,
+autothrottle, wind, master caution/warning, sun pitch and sim time. 15 new
+bindings, 196 total. `smoke_hud.lua` now checks all three declutter modes and
+the TEST state; all other tests and `probe_load_order` pass.
+
 ## 2026-12-04 — suite windows lose X-Plane's native chrome
 
 The pilot reported that the hub/EFB/Control Center still had "default X-Plane styling".

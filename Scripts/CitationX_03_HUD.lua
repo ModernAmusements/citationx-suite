@@ -26,16 +26,20 @@
 
 CHUD_CONFIG = {
     enabled      = true,      -- the pilot asked for a HUD; it is on at load
-    brightness   = 0.85,      -- 0.15 .. 1.0
-    declutter    = 1,         -- 1 = FULL, 0 = MINIMAL
+    brightness   = 0.85,      -- manual base, 0.15 .. 1.0
+    auto_brightness = true,   -- dim at night / bright in daylight
+    declutter    = 1,         -- 1 = FULL, 0 = MIN, 2 = APPROACH
+    test         = false,     -- full symbology + zeroed ILS (alignment)
+    shadow       = true,      -- black offset behind every glyph
     glass        = true,      -- faint green combiner tint behind the symbols
+    aoa_ref_deg  = 6.0,       -- on-speed angle of attack for the bracket
     fov_w_deg    = 17.0,      -- combiner width, degrees (rect fallback)
     fov_h_deg    = 16.0,      -- combiner height, degrees (rect fallback)
     mount_pitch  = -1.4,      -- combiner centre below the nose, degrees
-    ladder_span  = 4.9,       -- half-width of the pitch ladder, degrees
-    speed_tape_x = 7.6,       -- tape offset from boresight, degrees
-    alt_tape_x   = 7.6,
-    tape_len     = 3.2,       -- half-height of the speed/alt tapes, degrees
+    ladder_span  = 5.8,       -- half-width of the pitch ladder, degrees
+    speed_tape_x = 8.2,       -- tape offset from boresight, degrees
+    alt_tape_x   = 8.2,
+    tape_len     = 3.8,       -- half-height of the speed/alt tapes, degrees
     kt_per_deg   = 24.0,      -- knots per degree of tape travel
     ft_per_deg   = 240.0,     -- feet per degree of tape travel
     max_off_deg  = 30.0,      -- hide when the view is further off the nose
@@ -95,6 +99,22 @@ dataref("chud_nav_v",       "sim/cockpit2/radios/indicators/nav1_vdef_dots_pilot
 dataref("chud_nav_h_on",    "sim/cockpit2/radios/indicators/nav1_display_horizontal", "readonly")
 dataref("chud_nav_v_on",    "sim/cockpit2/radios/indicators/nav1_display_vertical", "readonly")
 
+dataref("chud_hdg_bug",     "sim/cockpit2/autopilot/heading_dial_deg_mag_pilot", "readonly")
+dataref("chud_alt_bug",     "sim/cockpit2/autopilot/altitude_dial_ft",        "readonly")
+dataref("chud_ap_on",       "sim/cockpit2/autopilot/autopilot_on",            "readonly")
+dataref("chud_hdg_mode",    "sim/cockpit2/autopilot/heading_mode",            "readonly")
+dataref("chud_alt_hold",    "sim/cockpit2/autopilot/altitude_hold_status",    "readonly")
+dataref("chud_nav_stat",    "sim/cockpit2/autopilot/nav_status",              "readonly")
+dataref("chud_app_stat",    "sim/cockpit2/autopilot/approach_status",         "readonly")
+dataref("chud_gs_stat",     "sim/cockpit2/autopilot/glideslope_status",       "readonly")
+dataref("chud_at_on",       "sim/cockpit2/autopilot/autothrottle_on",         "readonly")
+dataref("chud_wind_spd",    "sim/cockpit2/gauges/indicators/wind_speed_kts",  "readonly")
+dataref("chud_wind_dir",    "sim/weather/aircraft/wind_direction_degt",       "readonly", 0)
+dataref("chud_caution",     "sim/cockpit2/annunciators/master_caution",       "readonly")
+dataref("chud_warning",     "sim/cockpit2/annunciators/master_warning",       "readonly")
+dataref("chud_sun_pitch",   "sim/graphics/scenery/sun_pitch_degrees",         "readonly")
+dataref("chud_sim_time",    "sim/time/total_running_time_sec",                "readonly")
+
 -- ------------------------------------------------------------- GEOMETRY ----
 -- Screen state for the current frame. Everything below is recomputed in
 -- chud_draw(); nothing here survives a frame on purpose.
@@ -121,6 +141,15 @@ local function chud_clamp(v, lo, hi)
     if v > hi then return hi end
     return v
 end
+
+-- Declutter modes: 1 FULL, 0 MIN, 2 APPROACH. The test page forces FULL.
+local function chud_mode()
+    if CHUD_CONFIG.test then return 1 end
+    return CHUD_CONFIG.declutter or 1
+end
+local function chud_is_full() return chud_mode() == 1 end
+local function chud_is_min() return chud_mode() == 0 end
+local function chud_is_app() return chud_mode() == 2 end
 
 -- Compass angle difference in -180..180.
 local function chud_delta(a, b)
@@ -269,8 +298,13 @@ local function chud_text(x, y, text, size, col)
     local f = draw_string_Helvetica_12
     if size == 18 then f = draw_string_Helvetica_18 or f
     elseif size == 10 then f = draw_string_Helvetica_10 or f end
+    local s = tostring(text or "")
+    if CHUD_CONFIG.shadow then
+        glColor4f(0, 0, 0, 0.55 * (col[4] or 1))
+        f(x + 1, y - 1, s)
+    end
     glColor4f(col[1], col[2], col[3], col[4])
-    f(x, y, tostring(text or ""))
+    f(x, y, s)
 end
 
 local function chud_measure(text, size)
@@ -437,7 +471,9 @@ local function chud_draw_ladder()
     local h2x, h2y = chud_project(0, psi + span + 2.2)
     if h1x and l1x then chud_seg_clip(h1x, h1y, l1x, l1y) end
     if h2x and r2x then chud_seg_clip(r2x, r2y, h2x, h2y) end
-    chud_flush(CHUD_STYLE.green, 2)
+    chud_flush(CHUD_STYLE.green, 3)
+
+    if chud_is_min() then return end
 
     for rung = -80, 80, 5 do
         if rung ~= 0 then
@@ -459,7 +495,7 @@ local function chud_draw_ladder()
                 if tax and tbx then chud_seg_clip(tax, tay, tbx, tby) end
                 if tcx and tdx then chud_seg_clip(tcx, tcy, tdx, tdy) end
                 local lx, ly = chud_project(rung, psi + half + 0.55)
-                if lx and CHUD_CONFIG.declutter == 1 and chud_inside(lx, ly) then
+                if lx and chud_is_full() and chud_inside(lx, ly) then
                     local label
                     if rung > 0 then label = string.format("%d", rung)
                     else label = string.format("-%d", -rung) end
@@ -468,11 +504,11 @@ local function chud_draw_ladder()
             end
         end
     end
-    chud_flush(CHUD_STYLE.green, 1)
+    chud_flush(CHUD_STYLE.green, 2)
 end
 
 local function chud_draw_bank()
-    local r = chud_deg_px(5.4)
+    local r = chud_deg_px(6.0)
     -- No connecting arc: the ticks alone read as a scale and never look like a
     -- second horizon line when the real horizon passes behind the combiner.
     for _, tick in ipairs({0, 10, 20, 30, 45, 60, -10, -20, -30, -45, -60}) do
@@ -485,7 +521,7 @@ local function chud_draw_bank()
         local y2 = chud_by - math.cos(a) * (r - len)
         chud_seg(x1, y1, x2, y2)
     end
-    chud_flush(CHUD_STYLE.dim, 1)
+    chud_flush(CHUD_STYLE.dim, 2)
 
     -- Pointer shows the aircraft's bank, clamped to the scale.
     local bank = chud_clamp(chud_num(chud_phi), -60, 60)
@@ -500,7 +536,7 @@ local function chud_draw_bank()
     chud_seg(x1, y1, x2, y2)
     chud_seg(x1, y1, x3, y3)
     chud_seg(x2, y2, x3, y3)
-    chud_flush(CHUD_STYLE.green, 1)
+    chud_flush(CHUD_STYLE.green, 2)
 end
 
 -- ---------------------------------------------------------------- TAPES ----
@@ -519,16 +555,16 @@ local function chud_draw_speed()
     for v = first, last, step do
         local dy = (v - ias) / CHUD_CONFIG.kt_per_deg
         local _, ty = chud_at(0, chud_clamp(dy, -CHUD_CONFIG.tape_len, CHUD_CONFIG.tape_len))
-        local len = (v % 50 == 0) and 10 or 5
+        local len = (v % 50 == 0) and 12 or 6
         chud_seg(x, ty, x + len, ty)
     end
-    chud_flush(CHUD_STYLE.dim, 1)
+    chud_flush(CHUD_STYLE.dim, 2)
 
     -- Current-value caret on the tape.
     local _, cy = chud_at(0, 0)
-    chud_seg(x, cy - 4, x + 13, cy)
-    chud_seg(x, cy + 4, x + 13, cy)
-    chud_flush(CHUD_STYLE.green, 1)
+    chud_seg(x, cy - 4, x + 14, cy)
+    chud_seg(x, cy + 4, x + 14, cy)
+    chud_flush(CHUD_STYLE.green, 2)
 
     -- Digital readout, right-aligned against the tape.
     local dx, dy = chud_at(-2.35, 0)
@@ -549,15 +585,30 @@ local function chud_draw_alt()
     for v = first, last, step do
         local dy = (v - alt) / CHUD_CONFIG.ft_per_deg
         local _, ty = chud_at(0, chud_clamp(dy, -CHUD_CONFIG.tape_len, CHUD_CONFIG.tape_len))
-        local len = (v % 500 == 0) and 10 or 5
+        local len = (v % 500 == 0) and 12 or 6
         chud_seg(x, ty, x - len, ty)
     end
-    chud_flush(CHUD_STYLE.dim, 1)
+    chud_flush(CHUD_STYLE.dim, 2)
 
     local _, cy = chud_at(0, 0)
-    chud_seg(x, cy - 4, x - 13, cy)
-    chud_seg(x, cy + 4, x - 13, cy)
-    chud_flush(CHUD_STYLE.green, 1)
+    chud_seg(x, cy - 4, x - 14, cy)
+    chud_seg(x, cy + 4, x - 14, cy)
+    chud_flush(CHUD_STYLE.green, 2)
+
+    -- Selected-altitude bug: a hollow diamond on the tape.
+    local bug = chud_num(chud_alt_bug, 0)
+    if bug > 0 and (chud_is_full() or chud_is_app()) then
+        local dy = (bug - alt) / CHUD_CONFIG.ft_per_deg
+        if math.abs(dy) <= CHUD_CONFIG.tape_len then
+            local _, by = chud_at(0, dy)
+            local bx0 = x - 5
+            chud_seg(bx0, by - 6, bx0 + 6, by)
+            chud_seg(bx0 + 6, by, bx0, by + 6)
+            chud_seg(bx0, by + 6, bx0 - 6, by)
+            chud_seg(bx0 - 6, by, bx0, by - 6)
+            chud_flush(CHUD_STYLE.green, 2)
+        end
+    end
 
     local dx, dy = chud_at(2.35, 0)
     chud_text(dx, dy - 8, string.format("%d", math.floor(alt + 0.5)), 18,
@@ -566,16 +617,16 @@ end
 
 local function chud_draw_heading()
     local hdg = chud_num(chud_mag_psi)
-    local _, y = chud_at(0, CHUD_CONFIG.fov_h_deg * 0.5 - 1.15)
+    local _, y = chud_at(0, CHUD_CONFIG.fov_h_deg * 0.5 - 1.0)
     local half = 5.6
     local first = math.floor((hdg - half) / 5) * 5
     for snapped = first, hdg + half, 5 do
         local d = snapped - hdg
         local x = chud_bx + chud_deg_px(d)
-        local len = (snapped % 10 == 0) and 8 or 4
+        local len = (snapped % 10 == 0) and 9 or 5
         if x > chud_frame[1] + 2 and x < chud_frame[3] - 2 then
             chud_seg(x, y, x, y - len)
-            if snapped % 10 == 0 and CHUD_CONFIG.declutter == 1 then
+            if snapped % 10 == 0 and chud_is_full() then
                 local n = math.floor((snapped % 360) / 10)
                 if n < 0 then n = n + 36 end
                 chud_text_center(x, y - len - 11, string.format("%02d", n), 10,
@@ -583,13 +634,25 @@ local function chud_draw_heading()
             end
         end
     end
-    chud_flush(CHUD_STYLE.dim, 1)
+    chud_flush(CHUD_STYLE.dim, 2)
+
+    -- Selected heading bug: a diamond hanging under the tape.
+    local hb = chud_num(chud_hdg_bug, 0)
+    local db = chud_delta(hb, hdg)
+    if math.abs(db) <= half then
+        local x = chud_bx + chud_deg_px(db)
+        chud_seg(x, y - 2, x + 5, y - 7)
+        chud_seg(x + 5, y - 7, x, y - 12)
+        chud_seg(x, y - 12, x - 5, y - 7)
+        chud_seg(x - 5, y - 7, x, y - 2)
+        chud_flush(CHUD_STYLE.green, 2)
+    end
 
     -- Digital heading box with the lubber caret.
     local box_y = y + 2
     chud_seg(chud_bx - 7, box_y, chud_bx, box_y + 9)
     chud_seg(chud_bx + 7, box_y, chud_bx, box_y + 9)
-    chud_flush(CHUD_STYLE.green, 1)
+    chud_flush(CHUD_STYLE.green, 2)
     local degrees = math.floor((hdg % 360) + 0.5) % 360
     chud_text_center(chud_bx, box_y + 11, string.format("%03d", degrees), 10,
                      CHUD_STYLE.green)
@@ -597,12 +660,12 @@ end
 
 -- ------------------------------------------------------------- SYMBOLS -----
 local function chud_draw_boresight()
-    local s = 6
+    local s = 7
     chud_seg(chud_bx - s, chud_by, chud_bx - 2, chud_by)
     chud_seg(chud_bx + 2, chud_by, chud_bx + s, chud_by)
     chud_seg(chud_bx, chud_by - s, chud_bx, chud_by - 2)
     chud_seg(chud_bx, chud_by + 2, chud_bx, chud_by + s)
-    chud_flush(CHUD_STYLE.green, 1)
+    chud_flush(CHUD_STYLE.green, 2)
 end
 
 local function chud_draw_fpm()
@@ -611,7 +674,7 @@ local function chud_draw_fpm()
     local x, y = chud_project(elev, az)
     if not x then return end
 
-    local r = 9
+    local r = 11
     local prev
     for i = 0, 12 do
         local a = math.rad(i * 30)
@@ -620,62 +683,137 @@ local function chud_draw_fpm()
         if prev then chud_seg(prev[1], prev[2], px, py) end
         prev = {px, py}
     end
-    chud_seg(x - 15, y, x - r - 1, y)
-    chud_seg(x + r + 1, y, x + 15, y)
-    chud_seg(x, y + r + 1, x, y + r + 7)
-    chud_flush(CHUD_STYLE.green, 1)
+    chud_seg(x - 18, y, x - r - 1, y)
+    chud_seg(x + r + 1, y, x + 18, y)
+    chud_seg(x, y + r + 1, x, y + r + 8)
+    chud_flush(CHUD_STYLE.green, 2)
 end
 
 local function chud_draw_ils()
-    if chud_num(chud_nav_h_on) == 0 and chud_num(chud_nav_v_on) == 0 then return end
-    local dot = math.max(9, chud_deg_px(0.55))
+    local test = CHUD_CONFIG.test
+    if not test and chud_num(chud_nav_h_on) == 0 and chud_num(chud_nav_v_on) == 0 then return end
+    if chud_is_min() and not test then return end
+    local app = chud_is_app() or test
+    local dot = app and math.max(12, chud_deg_px(0.80)) or math.max(9, chud_deg_px(0.55))
 
-    if chud_num(chud_nav_h_on) ~= 0 then
+    if test or chud_num(chud_nav_h_on) ~= 0 then
         local y = chud_by - chud_deg_px(4.2)
         for i = -2, 2 do
             local x = chud_bx + i * dot
-            chud_seg(x, y, x, y + 3)
+            chud_seg(x, y, x, y + (app and 5 or 3))
         end
-        local dev = chud_clamp(chud_num(chud_nav_h), -2, 2)
+        local dev = test and 0 or chud_clamp(chud_num(chud_nav_h), -2, 2)
         local x = chud_bx - dev * dot
-        chud_seg(x - 5, y + 5, x, y + 10)
-        chud_seg(x + 5, y + 5, x, y + 10)
+        chud_seg(x - 6, y + 6, x, y + 12)
+        chud_seg(x + 6, y + 6, x, y + 12)
+        if app then
+            chud_text(chud_bx - 3 * dot - 34, y + 1, "LOC", 10, CHUD_STYLE.dim)
+        end
     end
-    if chud_num(chud_nav_v_on) ~= 0 then
+    if test or chud_num(chud_nav_v_on) ~= 0 then
         local x = chud_bx + chud_deg_px(3.6)
         for i = -2, 2 do
             local y = chud_by + i * dot
-            chud_seg(x, y, x + 3, y)
+            chud_seg(x, y, x + (app and 5 or 3), y)
         end
-        local dev = chud_clamp(chud_num(chud_nav_v), -2, 2)
+        local dev = test and 0 or chud_clamp(chud_num(chud_nav_v), -2, 2)
         local y = chud_by - dev * dot
-        chud_seg(x - 5, y - 5, x - 10, y)
-        chud_seg(x - 5, y + 5, x - 10, y)
+        chud_seg(x - 6, y - 6, x - 12, y)
+        chud_seg(x - 6, y + 6, x - 12, y)
+        if app then
+            chud_text(x + 8, chud_by + 2 * dot + 6, "GS", 10, CHUD_STYLE.dim)
+        end
     end
-    chud_flush(CHUD_STYLE.dim, 1)
+    chud_flush(app and CHUD_STYLE.green or CHUD_STYLE.dim, 2)
 end
 
 local function chud_draw_data()
+    if chud_is_min() then return end
     local _, y = chud_at(0, -CHUD_CONFIG.fov_h_deg * 0.5 + 1.0)
     local left, _ = chud_at(-CHUD_CONFIG.fov_w_deg * 0.5 + 0.55, 0)
+    local right, _ = chud_at(CHUD_CONFIG.fov_w_deg * 0.5 - 0.55, 0)
 
-    local mach = chud_num(chud_mach)
-    local g = chud_num(chud_gforce)
-    chud_text(left, y, string.format("M %.2f", mach), 10, CHUD_STYLE.green)
-    chud_text(left + 74, y, string.format("%.1fG", g), 10, CHUD_STYLE.green)
-
-    if CHUD_CONFIG.declutter == 1 then
-        local agl_ft = chud_num(chud_agl_m) * 3.28084
-        if agl_ft < 5000 then
-            chud_text(left + 132, y, string.format("RA %04d",
-                     math.max(0, math.floor(agl_ft / 10 + 0.5) * 10)), 10,
-                     CHUD_STYLE.green)
-        end
-        local right, _ = chud_at(CHUD_CONFIG.fov_w_deg * 0.5 - 0.55, 0)
-        local vvi = chud_num(chud_vvi)
-        chud_text_right(right, y, string.format("%+d", math.floor(vvi / 10 + 0.5) * 10),
-                        10, CHUD_STYLE.green)
+    if chud_is_full() then
+        local mach = chud_num(chud_mach)
+        local g = chud_num(chud_gforce)
+        chud_text(left, y, string.format("M %.2f", mach), 10, CHUD_STYLE.green)
+        chud_text(left + 74, y, string.format("%.1fG", g), 10, CHUD_STYLE.green)
     end
+
+    -- Radio altitude is approach data, so it stays in FULL and APPROACH.
+    local agl_ft = chud_num(chud_agl_m) * 3.28084
+    if agl_ft < 5000 then
+        chud_text(left + (chud_is_full() and 132 or 0), y,
+                  string.format("RA %04d",
+                      math.max(0, math.floor(agl_ft / 10 + 0.5) * 10)), 10,
+                  CHUD_STYLE.green)
+    end
+    local vvi = chud_num(chud_vvi)
+    chud_text_right(right, y,
+                    string.format("%+d", math.floor(vvi / 10 + 0.5) * 10), 10,
+                    CHUD_STYLE.green)
+
+    if chud_is_full() then
+        local spd = chud_num(chud_wind_spd)
+        if spd >= 1 then
+            local dir = math.floor((chud_num(chud_wind_dir) % 360) + 0.5) % 360
+            chud_text_right(right, y + 18,
+                            string.format("%03d/%02d", dir, math.floor(spd + 0.5)),
+                            10, CHUD_STYLE.dim)
+        end
+    end
+end
+
+-- Autopilot / autothrottle annunciators, top-left of the glass. Captured modes
+-- are bright, armed modes carry a trailing star.
+local function chud_draw_apmodes()
+    if chud_is_min() then return end
+    local items = {}
+    local function add(state, label)
+        if (tonumber(state) or 0) > 0 then
+            items[#items + 1] = label .. ((tonumber(state) == 1) and "*" or "")
+        end
+    end
+    if chud_num(chud_ap_on) ~= 0 then items[#items + 1] = "AP" end
+    local hm = chud_num(chud_hdg_mode)
+    if hm == 1 or hm == 14 then items[#items + 1] = "HDG" end
+    add(chud_nav_stat, "NAV")
+    add(chud_app_stat, "APR")
+    add(chud_gs_stat, "GS")
+    add(chud_alt_hold, "ALT")
+    if chud_num(chud_at_on) ~= 0 then items[#items + 1] = "AT" end
+    if #items == 0 then return end
+    chud_text(chud_frame[1] + 10, chud_frame[4] - 22, table.concat(items, " "), 10,
+              CHUD_STYLE.dim)
+end
+
+-- Angle-of-attack bracket: an open "[" at the on-speed alpha, left of the nose.
+local function chud_draw_aoa()
+    if chud_is_min() then return end
+    local ref = chud_num(CHUD_CONFIG.aoa_ref_deg, 6.0)
+    local x, y = chud_project(chud_num(chud_theta) - ref, chud_num(chud_psi) - 2.8)
+    if not x then return end
+    local on = math.abs(chud_num(chud_alpha) - ref) <= 0.6
+    local s = 8
+    chud_seg(x - s, y - s, x - s, y + s)
+    chud_seg(x - s, y + s, x, y + s)
+    chud_seg(x - s, y - s, x, y - s)
+    chud_flush(on and CHUD_STYLE.green or CHUD_STYLE.warn, 2)
+end
+
+-- Master caution / warning, blinking, at the top centre of the glass.
+local function chud_draw_master()
+    local level = 0
+    local col = CHUD_STYLE.warn
+    if chud_num(chud_warning) ~= 0 then
+        level, col = 2, CHUD_STYLE.bad
+    elseif chud_num(chud_caution) ~= 0 then
+        level, col = 1, CHUD_STYLE.warn
+    end
+    if level == 0 then return end
+    if (chud_num(chud_sim_time) * 2) % 1 > 0.72 then return end
+    chud_text_center((chud_frame[1] + chud_frame[3]) * 0.5, chud_frame[4] - 15,
+                     level == 2 and "WARNING" or "CAUTION", 10, col)
 end
 
 -- ------------------------------------------------------------- OVERLAY -----
@@ -688,6 +826,14 @@ function chud_visible()
     local dp = math.abs(chud_num(chud_cam_pitch) - chud_num(chud_theta))
     if dp > CHUD_CONFIG.max_off_deg then return false end
     return true
+end
+
+-- A HUD needs less light at night. Sun pitch > ~15 deg is full daylight;
+-- below the horizon the symbology comes down to 55 % of the manual setting.
+local function chud_day_factor()
+    if not CHUD_CONFIG.auto_brightness then return 1 end
+    local p = chud_num(chud_sun_pitch, 20)
+    return 0.55 + 0.45 * chud_clamp((p + 5) / 20, 0, 1)
 end
 
 function chud_draw()
@@ -731,9 +877,12 @@ function chud_draw()
     end
 
     local b = chud_clamp(chud_num(CHUD_CONFIG.brightness, 0.85), 0.15, 1.0)
+    b = b * chud_day_factor()
     CHUD_STYLE.green[4] = 0.92 * b
     CHUD_STYLE.dim[4]   = 0.42 * b
     CHUD_STYLE.glass[4] = 0.035 * b
+    CHUD_STYLE.warn[4]  = 0.95 * b
+    CHUD_STYLE.bad[4]   = 0.95 * b
 
     chud_draw_glass()
     chud_draw_ladder()
@@ -743,8 +892,15 @@ function chud_draw()
     chud_draw_heading()
     chud_draw_boresight()
     chud_draw_fpm()
+    chud_draw_aoa()
     chud_draw_ils()
+    chud_draw_apmodes()
+    chud_draw_master()
     chud_draw_data()
+    if CHUD_CONFIG.test then
+        chud_text_center((chud_frame[1] + chud_frame[3]) * 0.5,
+                         chud_frame[2] + 14, "HUD TEST", 10, CHUD_STYLE.warn)
+    end
 end
 
 -- ------------------------------------------------------------- CONTROLS ----
@@ -774,13 +930,26 @@ function chud_brightness_step(delta)
 end
 
 function chud_declutter_toggle()
-    CHUD_CONFIG.declutter = (CHUD_CONFIG.declutter == 1) and 0 or 1
-    chud_toast("HUD " .. (CHUD_CONFIG.declutter == 1 and "FULL" or "MINIMAL"))
+    local d = CHUD_CONFIG.declutter or 1
+    if d == 1 then d = 0
+    elseif d == 0 then d = 2
+    else d = 1 end
+    CHUD_CONFIG.declutter = d
+    chud_toast("HUD " .. (d == 1 and "FULL" or (d == 0 and "MIN" or "APPROACH")))
+end
+
+function chud_test_toggle()
+    CHUD_CONFIG.test = not CHUD_CONFIG.test
+    chud_toast("HUD TEST " .. (CHUD_CONFIG.test and "ON" or "OFF"))
 end
 
 function chud_state()
     if not CHUD_CONFIG.enabled then return "OFF" end
-    return (CHUD_CONFIG.declutter == 1) and "FULL" or "MIN"
+    if CHUD_CONFIG.test then return "TEST" end
+    local d = CHUD_CONFIG.declutter or 1
+    if d == 0 then return "MIN" end
+    if d == 2 then return "APP" end
+    return "FULL"
 end
 
 -- ---------------------------------------------------------- COMMANDS ------
@@ -802,11 +971,15 @@ create_command("CitationXSuite/hud_dimmer",
 create_command("CitationXSuite/hud_declutter",
     "Citation X Suite: cycle the Head-Up Display declutter",
     "chud_declutter_toggle()", "", "")
+create_command("CitationXSuite/hud_test",
+    "Citation X Suite: toggle the Head-Up Display test page",
+    "chud_test_toggle()", "", "")
 
 add_macro("Citation X Suite: Head-Up Display (fighter)", "chud_toggle()")
 add_macro("Citation X Suite: HUD brighter", "chud_brightness_step(0.1)")
 add_macro("Citation X Suite: HUD dimmer", "chud_brightness_step(-0.1)")
 add_macro("Citation X Suite: HUD declutter", "chud_declutter_toggle()")
+add_macro("Citation X Suite: HUD test page", "chud_test_toggle()")
 
 do_every_draw("chud_draw()")
 logMsg("Citation X HUD loaded (fighter combiner overlay)")

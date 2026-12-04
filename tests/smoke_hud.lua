@@ -184,8 +184,21 @@ chud_brightness_step(0.5)
 local mode = CHUD_CONFIG.declutter
 chud_declutter_toggle()
 check(CHUD_CONFIG.declutter ~= mode, "declutter cycles")
-check(chud_state() == ((CHUD_CONFIG.declutter == 1) and "FULL" or "MIN"),
-      "chud_state reports the mode")
+local seen_modes = {}
+for _ = 1, 3 do
+  seen_modes[CHUD_CONFIG.declutter] = true
+  chud_declutter_toggle()
+end
+check(seen_modes[0] and seen_modes[1] and seen_modes[2],
+      "declutter covers FULL, MIN and APPROACH")
+CHUD_CONFIG.declutter = 1
+check(chud_state() == "FULL", "chud_state reports FULL")
+CHUD_CONFIG.declutter = 2
+check(chud_state() == "APP", "chud_state reports APP")
+CHUD_CONFIG.test = true
+check(chud_state() == "TEST", "test page reports TEST")
+CHUD_CONFIG.test = false
+CHUD_CONFIG.declutter = 1
 
 check(#macros >= 4, "registers the HUD macros", #macros)
 
