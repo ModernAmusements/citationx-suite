@@ -2,6 +2,25 @@
 
 Last updated: 2026-12-04
 
+### 2026-12-04 — new pilot-painted fuselage installed
+
+The pilot supplied `new-fusulage.png` (4983x5165 with a 4096x4097 atlas inset at
++744+697, already grey). Installed as:
+
+- crop the inset, upscale 4096 -> **8192** Lanczos, RGB PNG;
+- the right-hand fuselage island's text was upright in the file but mirrored in
+  3D, so the three text blocks (nose GAF, LUFTWAFFE, rear GAF) are flipped in
+  place; the fin "012" digits are mirrored in place with a small in-place
+  digit-block flip (a full patch flip left a visible gradient seam on the fin);
+- engine rebuilt at **GREY_LEVEL 0.63** to match the new #A1A2A1 paint;
+- icon/thumb regenerated; matte NRM overrides (alpha 0.08, blue ~0) unchanged.
+
+Known nit: the horizontal-stabiliser underside "GAF" is mirrored on both sides
+in the supplied art (it was authored for the top side). Only visible from below;
+fix by mirroring those two text blocks in the source if it matters.
+
+In-sim reload: `CitationXSuite/reload_art` or Developer -> Reload Aircraft.
+
 ## 2026-12-04 — HUD symbology upgrade (all-in pass)
 
 The pilot asked to improve the HUD after the 3D combiner worked. Changes in
