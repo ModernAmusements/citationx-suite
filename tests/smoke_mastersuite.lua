@@ -22,9 +22,10 @@ RESUME_MOUSE_CLICK = false
 local defaults = {
     mach_no = 0, g_nrml = 1, elevation_m = 0, ias_kts = 0,
     pitch_deg = 0, roll_deg = 0, citationx_sim_time = 0,
-    joy_pitch = 0, joy_roll = 0, joy_avail_pitch = 1, joy_avail_roll = 1,
-    yoke_pitch_ratio = 0, yoke_roll_ratio = 0,
-    ovr_joystick_pitch = 0, ovr_joystick_roll = 0,
+    joy_pitch = 0, joy_roll = 0, joy_yaw = 0,
+    joy_avail_pitch = 1, joy_avail_roll = 1, joy_avail_yaw = 1,
+    yoke_pitch_ratio = 0, yoke_roll_ratio = 0, yoke_heading_ratio = 0,
+    ovr_joystick_pitch = 0, ovr_joystick_roll = 0, ovr_joystick_yaw = 0,
     citationx_livery_index = 0,
 }
 
@@ -220,6 +221,8 @@ check(#commands.executed == n0 + 2, "each action fires exactly one command")
 frame(1.0)
 check(ovr_joystick_pitch == 1 and ovr_joystick_roll == 1,
     "optimizer takes the pitch/roll axes", tostring(ovr_joystick_pitch) .. "/" .. tostring(ovr_joystick_roll))
+check(ovr_joystick_yaw == 1, "the rudder curve takes the yaw axis",
+    tostring(ovr_joystick_yaw))
 
 joy_pitch, joy_roll = 0.5, -0.5
 for i = 1, 40 do frame(1.0 + i / 60) end
@@ -241,25 +244,53 @@ for i = 1, 200 do frame(5.0 + i / 60) end
 check(yoke_pitch_ratio > 0.99, "full pitch reaches the stop", yoke_pitch_ratio)
 check(yoke_roll_ratio < -0.99, "full roll reaches the stop", yoke_roll_ratio)
 
+-- rudder: own deadzone, own expo, and a gain that stops short of the stop
+joy_yaw = 0.5
+for i = 1, 60 do frame(7.0 + i / 60) end
+check(yoke_heading_ratio > 0.20 and yoke_heading_ratio < 0.35,
+    "half rudder is shaped like a pedal, not the raw stick", yoke_heading_ratio)
+for i = 1, 200 do frame(9.0 + i / 60) end
+joy_yaw = 1.0
+for i = 1, 200 do frame(11.0 + i / 60) end
+check(math.abs(yoke_heading_ratio - CONFIG.yaw_gain) < 0.01,
+    "full rudder stops at the configured pedal gain", yoke_heading_ratio)
+joy_yaw = 0.0
+for i = 1, 200 do frame(13.0 + i / 60) end
+check(math.abs(yoke_heading_ratio) < 0.002, "rudder returns to centre", yoke_heading_ratio)
+
 -- switching it off hands the axes straight back to X-Plane
 citationx_set_axis(false)
 check(CONFIG.axis_optimizer_enabled == false, "citationx_set_axis(false) disables it")
-frame(10.0)
-check(ovr_joystick_pitch == 0 and ovr_joystick_roll == 0,
-    "releasing the optimizer clears both overrides")
+frame(20.0)
+check(ovr_joystick_pitch == 0 and ovr_joystick_roll == 0 and ovr_joystick_yaw == 0,
+    "releasing the optimizer clears all three overrides",
+    tostring(ovr_joystick_pitch) .. "/" .. tostring(ovr_joystick_yaw))
 check(logged("axis optimizer released"), "release is logged")
+check(logged("rudder curve released"), "rudder release is logged")
 
 citationx_set_axis(true)
-frame(11.0)
+frame(21.0)
 check(ovr_joystick_pitch == 1, "re-enabling it takes the axes again")
 
--- a missing stick must not leave X-Plane overridden
+-- A DS4 re-enumerates between USB and Bluetooth: one missing frame must not
+-- drop the yoke (that per-frame engage/release was the stutter), a real
+-- disconnect must hand the axes back after the one-second hold.
 joy_avail_pitch, joy_avail_roll = 0, 0
-frame(12.0)
-check(ovr_joystick_pitch == 0 and ovr_joystick_roll == 0,
-    "no mapped stick releases the override")
+frame(22.0)
+check(ovr_joystick_pitch == 1 and ovr_joystick_roll == 1,
+    "a single missing frame keeps the axes held", tostring(ovr_joystick_pitch))
 joy_avail_pitch, joy_avail_roll = 1, 1
-frame(13.0)
+frame(22.2)
+check(ovr_joystick_pitch == 1, "the axes stay engaged when the stick returns")
+
+joy_avail_pitch, joy_avail_roll = 0, 0
+for i = 1, 40 do frame(22.4 + i / 30) end
+check(ovr_joystick_pitch == 0 and ovr_joystick_roll == 0,
+    "a full second without hardware releases the override",
+    tostring(ovr_joystick_pitch))
+joy_avail_pitch, joy_avail_roll = 1, 1
+frame(26.0)
+check(ovr_joystick_pitch == 1, "the optimizer re-engages when the stick is back")
 
 -- ---------- flight recorder ----------
 check(CONFIG.log_enabled == false, "the recorder starts off")
@@ -268,8 +299,8 @@ check(CONFIG.log_enabled == true, "citationx_set_logging(true) arms it")
 local rec = io.open(TMP .. "XPlane_CitationX_FlightLog.csv", "r")
 check(rec ~= nil, "the recorder creates its CSV")
 if rec then rec:close() end
-frame(20.0)
-frame(21.5)
+frame(30.0)
+frame(31.5)
 citationx_set_logging(false)
 local rec2 = io.open(TMP .. "XPlane_CitationX_FlightLog.csv", "r")
 local body = rec2 and rec2:read("*a") or ""
@@ -282,9 +313,9 @@ citationx_set_emergency(true)
 check(CONFIG.emergency_enabled == true, "the emergency generator arms")
 citationx_test_emergency()
 check(logged("TEST bleed air"), "the test command logs")
-frame(30.0)
+frame(40.0)
 citationx_set_emergency(false)
-frame(31.0)
+frame(41.0)
 
 -- ---------- livery cycler ----------
 citationx_texture_next()

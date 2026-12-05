@@ -679,8 +679,8 @@ function qrh_aircraft_guard()
 end
 
 function qrh_on_close(wnd)
+    -- Hide only: the handle stays valid, so the panel reopens with a show.
     local _ = wnd
-    qrh_wnd = nil
     TRAINER_CONFIG.panel_enabled = false
 end
 
@@ -707,7 +707,5 @@ do_every_frame("qrh_frame()")
 
 -- Create the ImGui window once. It starts hidden; the Control Center / hub
 -- toggle opens it, and the aircraft guard hides it off the C750.
-qrh_wnd = cxui_create_window(430, 620, "Citation X QRH Trainer",
-    "qrh_on_build", "qrh_on_close", 470, 24)
-cxui_show(qrh_wnd, false)
+qrh_create_window()
 do_often("qrh_aircraft_guard()")

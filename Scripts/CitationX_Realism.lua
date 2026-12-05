@@ -1257,8 +1257,8 @@ REAL_STYLE = {
 local real_wnd = nil
 local real_closed = false
 
--- Recreate the panel after the native X button destroyed it. The old handle is
--- never reused; only a fresh float_wnd_create() result is legal.
+-- The window is created once and then only shown or hidden; a close keeps the
+-- handle valid, so reopening is a plain show.
 function real_create_window()
     if real_wnd then return real_wnd end
     if type(cxui_create_window) ~= "function" then return nil end
@@ -1609,8 +1609,8 @@ function real_aircraft_guard()
 end
 
 function real_on_close(wnd)
+    -- Hide only: the handle stays valid, so the panel reopens with a show.
     local _ = wnd
-    real_wnd = nil
     real_closed = true
     REAL_CONFIG.hud_enabled = false
 end

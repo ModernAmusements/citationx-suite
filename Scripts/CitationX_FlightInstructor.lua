@@ -1125,6 +1125,8 @@ local function fi_create_window()
     if fi_wnd then return fi_wnd end
     fi_wnd = cxui_create_window(FI_WINDOW_W, FI_WINDOW_H,
         "Citation X Flight Instructor", "fi_on_build", "fi_on_close", 470, 24)
+    -- Starts hidden; toggling the panel shows it.
+    if fi_wnd and type(cxui_show) == "function" then cxui_show(fi_wnd, false) end
     return fi_wnd
 end
 
@@ -1348,9 +1350,7 @@ function fi_toggle_panel(on)
         inst_state = FI_STATE.MENU
         fi_create_window()
         cxui_show(fi_wnd, true)
-        if type(float_wnd_bring_to_front) == "function" then
-            float_wnd_bring_to_front(fi_wnd)
-        end
+        cxui_front(fi_wnd)
     end
     fi_toast("FLIGHT INSTRUCTOR: " .. (FI_CONFIG.panel_enabled and "ON" or "OFF"))
 end
@@ -1366,8 +1366,8 @@ function fi_aircraft_guard()
 end
 
 function fi_on_close(wnd)
+    -- Hide only: the handle stays valid, so the panel reopens with a show.
     local _ = wnd
-    fi_wnd = nil
     FI_CONFIG.panel_enabled = false
 end
 
@@ -1874,7 +1874,5 @@ do_on_exit("fi_save_progress()")
 
 -- Create the ImGui window once. It starts hidden; the Control Center / hub
 -- toggle opens it and the aircraft guard hides it off the C750.
-fi_wnd = cxui_create_window(460, 640, "Citation X Flight Instructor",
-    "fi_on_build", "fi_on_close", 470, 24)
-cxui_show(fi_wnd, false)
+fi_create_window()
 do_often("fi_aircraft_guard()")

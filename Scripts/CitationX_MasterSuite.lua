@@ -14,8 +14,10 @@
 --  single source of truth for every pilot input.
 --
 --  What it still does, all of it "realism / quality of life":
---    1. Axis optimizer   - deadzone, expo and smoothing on the pitch/roll axes
---                          (the physical stick response, not a key mapping)
+--    1. Axis optimizer   - yoke feel for a short-throw gamepad stick: deadzone,
+--                          expo and a frame-rate independent lag on pitch/roll,
+--                          plus a rudder curve on yaw when a yaw axis exists
+--                          (the physical stick response, not the flight model)
 --    2. Mouse wheel      - the main scroll wheel stays with X-Plane (view
 --                          zoom); the thumbwheel moves the heading bug in
 --                          10 deg steps and an optional third wheel moves
@@ -61,14 +63,27 @@ CONFIG = {
     debrief_enabled        = true,
     debrief_path           = nil,
 
-    -- Axis optimizer --------------------------------------------------------
-    -- Reshapes the pitch/roll axes on their way into X-Plane: deadzone, expo
-    -- and smoothing. It never maps a key or a button, and it can be switched
-    -- off from the panel row (the raw axes come straight back).
+    -- Axis optimizer (yoke + rudder feel) ------------------------------------
+    -- A DualShock/DualSense stick is short-throw and spring centred, so the raw
+    -- mapped axis is far twitchier than a Citation X yoke or a set of pedals.
+    -- The optimizer reshapes pitch/roll (and, when a yaw axis exists, yaw)
+    -- between X-Plane's mapped axis and the sim's own control ratios:
+    --   deadzone  - a small centre detent, so a resting stick cannot drift
+    --   expo      - more yoke travel near centre, full authority at the stop
+    --   tau       - a short lag (seconds) so a stick slam is not a yoke slam;
+    --               it is frame-rate independent, and returning to centre is
+    --               quicker than deflecting (a spring, not a damper)
+    --   yaw_gain  - keeps full stick just short of the rudder stop, like the
+    --               pedal travel a Citation X actually has
     axis_optimizer_enabled = true,
-    deadzone               = 0.02,
-    curve_exponent         = 1.40,
-    smoothing_factor       = 0.50,
+    deadzone               = 0.03,
+    curve_exponent         = 1.60,
+    smoothing_tau          = 0.055,
+    yaw_enabled            = true,
+    yaw_deadzone           = 0.06,
+    yaw_curve_exponent     = 1.35,
+    yaw_smoothing_tau      = 0.085,
+    yaw_gain               = 0.90,
 
     -- Emergency generator ---------------------------------------------------
     emergency_enabled      = false,
@@ -147,17 +162,23 @@ dataref("pitch_deg",   "sim/flightmodel/position/theta", "readonly")
 dataref("roll_deg",    "sim/flightmodel/position/phi", "readonly")
 dataref("citationx_sim_time", "sim/time/total_running_time_sec", "readonly")
 
--- Mapped (post-assignment) pitch/roll, which is what the pilot's stick
--- actually commands; the optimizer re-shapes exactly these two values.
+-- Mapped (post-assignment) axes, which is what the pilot's stick/pedals
+-- actually command. joy_mapped_axis_value is indexed by the joystick function
+-- enum (1 = pitch, 2 = roll, 3 = yaw), not by the physical axis slot, so these
+-- indices follow the controller whatever it is assigned to.
 dataref("joy_pitch",       "sim/joystick/joy_mapped_axis_value", "readonly", 1)
 dataref("joy_roll",        "sim/joystick/joy_mapped_axis_value", "readonly", 2)
+dataref("joy_yaw",         "sim/joystick/joy_mapped_axis_value", "readonly", 3)
 dataref("joy_avail_pitch", "sim/joystick/joy_mapped_axis_avail", "readonly", 1)
 dataref("joy_avail_roll",  "sim/joystick/joy_mapped_axis_avail", "readonly", 2)
+dataref("joy_avail_yaw",   "sim/joystick/joy_mapped_axis_avail", "readonly", 3)
 
 dataref("yoke_pitch_ratio",   "sim/joystick/yoke_pitch_ratio", "writable")
 dataref("yoke_roll_ratio",    "sim/joystick/yoke_roll_ratio", "writable")
+dataref("yoke_heading_ratio", "sim/joystick/yoke_heading_ratio", "writable")
 dataref("ovr_joystick_pitch", "sim/operation/override/override_joystick_pitch", "writable")
 dataref("ovr_joystick_roll",  "sim/operation/override/override_joystick_roll", "writable")
+dataref("ovr_joystick_yaw",   "sim/operation/override/override_joystick_heading", "writable")
 
 -- Autopilot selectors driven from the mouse wheel. These are the *stock*
 -- selectors the Citation X Primus autopilot reads, so the numbers appear on
@@ -194,6 +215,9 @@ local function axis_assign_name(v) return AXIS_FUNCS[(v or 0) + 1] or "?" end
 -- Declared before SUITE_MODULES so its closures capture these locals.
 local log_fd           = nil
 local optimizer_active = false
+local axis_lost_time   = 0.0
+local yaw_active       = false
+local yaw_lost_time    = 0.0
 local emergency_left   = 0.0
 local emergency_armed  = true
 local is_c750          = (PLANE_ICAO == "C750")
@@ -212,8 +236,9 @@ local function hub_show(wnd, on)
     if type(cxui_show) == "function" then cxui_show(wnd, on) end
 end
 
--- A native close destroys the FlyWithLua window; the Lua handle must not be
--- reused. Recreate it on the next open instead of silently doing nothing.
+-- The window is created once and then only shown or hidden: closing the hub
+-- keeps its handle valid, so reopening is a plain show (the kit never calls
+-- float_wnd_destroy - that is what crashed ImGui::ButtonEx).
 function hub_create_window()
     if hub_wnd then return hub_wnd end
     if type(cxui_create_window) ~= "function" then return nil end
@@ -464,6 +489,7 @@ local last_tick_time   = 0
 local last_frame_time  = 0
 local smooth_pitch     = 0.0
 local smooth_roll      = 0.0
+local smooth_yaw       = 0.0
 
 -- FLOWS page: one independent step cursor and one done flag per step.
 local flow_state = {
@@ -772,16 +798,33 @@ function citationx_flow_report()
     end
 end
 
--- Deadzone -> expo -> sign, so both axes share one response curve.
-local function shaped_axis(value)
-    local magnitude = math.abs(value or 0.0)
-    if magnitude <= CONFIG.deadzone then return 0.0 end
-    local span = 1.0 - CONFIG.deadzone
-    if span <= 0.0 then return value end
-    local scaled = (magnitude - CONFIG.deadzone) / span
-    scaled = scaled ^ CONFIG.curve_exponent
-    if value < 0.0 then scaled = -scaled end
+-- Deadzone -> expo -> sign: one response curve for every axis, parameterised
+-- so pitch/roll and yaw can use their own values.
+local function shaped_axis(value, deadzone, exponent)
+    local v = tonumber(value) or 0.0
+    if v > 1.0 then v = 1.0 elseif v < -1.0 then v = -1.0 end
+    local dz = deadzone or 0.0
+    local magnitude = math.abs(v)
+    if magnitude <= dz then return 0.0 end
+    local span = 1.0 - dz
+    if span <= 0.0 then return v end
+    local scaled = (magnitude - dz) / span
+    scaled = scaled ^ (exponent or 1.0)
+    if v < 0.0 then scaled = -scaled end
     return scaled
+end
+
+-- Frame-rate independent lag towards the shaped command. tau is the time
+-- constant in seconds, so the yoke feels the same at 30 fps and at 120 fps.
+-- Releasing is quicker than deflecting (60 % of the time constant), which is
+-- what a spring-centred stick does and what keeps a jet from feeling mushy.
+local function ease_axis(current, target, tau, dt)
+    if tau <= 0.0 or dt <= 0.0 then return target end
+    if math.abs(target) < math.abs(current) then tau = tau * 0.60 end
+    local alpha = 1.0 - math.exp(-dt / tau)
+    if alpha > 1.0 then alpha = 1.0 end
+    if alpha < 0.0 then alpha = 0.0 end
+    return current + alpha * (target - current)
 end
 
 local function write_log_line(now)
@@ -1059,7 +1102,10 @@ end
 -- -------------------------------------------------------- SUITE CONTROL -----
 function citationx_set_status(on)
     CONFIG.status_enabled = (on == true)
-    if CONFIG.status_enabled then hub_create_window() end
+    if CONFIG.status_enabled then
+        hub_create_window()
+        hub_closed = false
+    end
     hub_show(hub_wnd, CONFIG.status_enabled)
     toast_state("CONTROL PANEL", CONFIG.status_enabled)
 end
@@ -1347,10 +1393,12 @@ function citationx_frame()
     -- aircraft-specific work and hand the joystick overrides back; the panels
     -- are hidden by the same flag further down.
     if not is_c750 then
-        if optimizer_active then
+        if optimizer_active or yaw_active then
             ovr_joystick_pitch = 0
             ovr_joystick_roll  = 0
+            ovr_joystick_yaw   = 0
             optimizer_active   = false
+            yaw_active         = false
             logMsg("Citation X Suite: axis optimizer released (not a C750)")
         end
         return
@@ -1361,27 +1409,76 @@ function citationx_frame()
     citationx_flow_poll()
     citationx_debrief_poll(now, dt)
 
-    -- 1. Axis optimizer. Only pitch/roll: yaw, brakes, throttle and every
-    --    button stay exactly as X-Plane has them.
-    if CONFIG.axis_optimizer_enabled and joy_avail_pitch == 1 and joy_avail_roll == 1 then
+    -- 1. Axis optimizer: yoke-like pitch/roll and a rudder curve on yaw only.
+    --    throttle, brakes, trim and every button stay exactly as X-Plane has
+    --    them. A DS4 re-enumerates between USB and Bluetooth, so joy_mapped_
+    --    axis_avail blinks; releasing on one missing frame made the curve
+    --    engage and release every second and stuttered the controls. Hold the
+    --    last commanded position and only release after a full second.
+    local step_dt = dt
+    if step_dt > 0.25 then step_dt = 0.25 end
+
+    local want_axis = CONFIG.axis_optimizer_enabled
+        and joy_avail_pitch == 1 and joy_avail_roll == 1
+    if want_axis then
+        axis_lost_time = 0.0
         if not optimizer_active then
             ovr_joystick_pitch = 1
             ovr_joystick_roll  = 1
             optimizer_active   = true
             logMsg("Citation X Suite: axis optimizer engaged")
         end
-        local k = CONFIG.smoothing_factor
-        local target_pitch = shaped_axis(joy_pitch)
-        local target_roll  = shaped_axis(joy_roll)
-        smooth_pitch = smooth_pitch + k * (target_pitch - smooth_pitch)
-        smooth_roll  = smooth_roll  + k * (target_roll  - smooth_roll)
+        local target_pitch = shaped_axis(joy_pitch, CONFIG.deadzone,
+            CONFIG.curve_exponent)
+        local target_roll  = shaped_axis(joy_roll, CONFIG.deadzone,
+            CONFIG.curve_exponent)
+        smooth_pitch = ease_axis(smooth_pitch, target_pitch,
+            CONFIG.smoothing_tau, step_dt)
+        smooth_roll  = ease_axis(smooth_roll, target_roll,
+            CONFIG.smoothing_tau, step_dt)
         yoke_pitch_ratio = smooth_pitch
         yoke_roll_ratio  = smooth_roll
     elseif optimizer_active then
-        ovr_joystick_pitch = 0
-        ovr_joystick_roll  = 0
-        optimizer_active   = false
-        logMsg("Citation X Suite: axis optimizer released")
+        axis_lost_time = axis_lost_time + step_dt
+        if CONFIG.axis_optimizer_enabled and axis_lost_time < 1.0 then
+            -- hardware blink: keep the yoke where the pilot left it
+            yoke_pitch_ratio = smooth_pitch
+            yoke_roll_ratio  = smooth_roll
+        else
+            ovr_joystick_pitch = 0
+            ovr_joystick_roll  = 0
+            optimizer_active   = false
+            logMsg("Citation X Suite: axis optimizer released")
+        end
+    end
+
+    -- Rudder. Only taken when X-Plane reports a real yaw axis: overriding yaw
+    -- also disables the sim's auto-coordination, which must stay on for a
+    -- stick-only pilot. Full stick stops just short of the rudder stop.
+    local want_yaw = CONFIG.axis_optimizer_enabled and CONFIG.yaw_enabled
+        and joy_avail_yaw == 1
+    if want_yaw then
+        yaw_lost_time = 0.0
+        if not yaw_active then
+            ovr_joystick_yaw = 1
+            yaw_active       = true
+            logMsg("Citation X Suite: rudder curve engaged")
+        end
+        local target_yaw = shaped_axis(joy_yaw, CONFIG.yaw_deadzone,
+            CONFIG.yaw_curve_exponent) * CONFIG.yaw_gain
+        smooth_yaw = ease_axis(smooth_yaw, target_yaw,
+            CONFIG.yaw_smoothing_tau, step_dt)
+        yoke_heading_ratio = smooth_yaw
+    elseif yaw_active then
+        yaw_lost_time = yaw_lost_time + step_dt
+        if CONFIG.axis_optimizer_enabled and CONFIG.yaw_enabled
+            and yaw_lost_time < 1.0 then
+            yoke_heading_ratio = smooth_yaw
+        else
+            ovr_joystick_yaw = 0
+            yaw_active       = false
+            logMsg("Citation X Suite: rudder curve released")
+        end
     end
 
     -- 2. Once-per-second tasks.
@@ -1559,6 +1656,17 @@ function citationx_on_build(wnd, x, y)
                 hub_axis_bar(raw, 90)
             end
         end
+        -- What the optimizer is actually commanding, so a pilot can see the
+        -- deadzone/expo/smoothing instead of guessing at the stick.
+        if optimizer_active then
+            cxui_muted(string.format(
+                "YOKE  pitch %+.2f  roll %+.2f  yaw %+.2f",
+                tonumber(yoke_pitch_ratio) or 0.0,
+                tonumber(yoke_roll_ratio) or 0.0,
+                tonumber(yoke_heading_ratio) or 0.0), "small")
+        else
+            cxui_muted("YOKE  optimizer armed (move the stick)", "small")
+        end
         if cxui_button("HIDE MONITOR###hub_axmon_hide", 160, CXUI.row_h) then
             citationx_set_axis_monitor(false)
         end
@@ -1658,8 +1766,8 @@ function citationx_aircraft_guard()
 end
 
 function citationx_on_close(wnd)
+    -- Hide only: the window handle stays valid, so the hub reopens with a show.
     local _ = wnd
-    hub_wnd = nil
     hub_closed = true
     CONFIG.status_enabled = false
 end
@@ -1668,7 +1776,9 @@ end
 function citationx_shutdown()
     ovr_joystick_pitch = 0
     ovr_joystick_roll  = 0
+    ovr_joystick_yaw   = 0
     optimizer_active   = false
+    yaw_active         = false
     disarm_recorder()
 end
 
@@ -1691,18 +1801,10 @@ do_every_frame("citationx_frame()")
 do_on_exit("citationx_shutdown()")
 do_on_mouse_wheel("citationx_mouse_wheel()")
 
--- Create the hub once as a native-decoration ImGui floating window. It starts
--- hidden (CONFIG.status_enabled is false at load); the Control Center's SUITE
--- HUB row opens it. The guard keeps it off every other aircraft.
+-- Create the hub once as a self-decorated ImGui floating window. It starts
+-- hidden: the Control Center is the only suite surface on screen at load, and
+-- its SUITE HUB row (or CitationXSuite/toggle_status) opens the hub.
 hub_create_window()
--- An aircraft reload (Developer -> Reload Aircraft) re-initialises FlyWithLua
--- and destroys every floating window, so the hub would come back hidden with
--- no visible surface until the pilot finds the Control Center's SUITE HUB row.
--- Open it straight away when the Citation X is loaded and the ImGui kit (the
--- only thing that can create the window) is actually present.
-if PLANE_ICAO == "C750" and type(cxui_create_window) == "function" then
-    citationx_set_status(true)
-end
 do_often("citationx_aircraft_guard()")
 
 -- ------------------------------------------------ COMMANDS + MACRO MENU -----

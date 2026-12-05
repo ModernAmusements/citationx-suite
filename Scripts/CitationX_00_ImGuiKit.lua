@@ -53,14 +53,18 @@ CXUI = {
     label_w = 210,
     state_w = 92,
 
-    -- Window lifecycle state. FlyWithLua destroys the native window before the
-    -- onclose callback runs, and hiding a window from inside its own builder
-    -- (or a sibling builder in the same frame) invalidates ImGui's current
-    -- window while that builder is still issuing buttons. Visibility changes
-    -- made while a builder is active are queued and flushed next frame.
+    -- Window lifecycle state. Every suite window is created once and then only
+    -- hidden or shown. FlyWithLua's float_wnd_destroy() frees the native window
+    -- asynchronously and leaves the Lua handle dangling, and touching a window
+    -- from inside its own builder (or a sibling builder in the same frame)
+    -- invalidates ImGui's current window while that builder is still issuing
+    -- buttons - that is the ImGui::ButtonEx crash of 2026-12-05. Native calls
+    -- are therefore queued and flushed after the builder returned, and a close
+    -- means hide, never destroy.
     builders   = {},
     oncloses   = {},
     titles     = {},
+    dead       = {},
     in_builder = false,
     deferred_visibility = {},
     deferred_moves = {},
@@ -291,6 +295,42 @@ end
 -- header is drawn instead: a flat dark strip with the window title, a drag
 -- area and a close button. Title text and drag live in the content area, so
 -- they follow the suite's palette and square-corner style.
+
+-- Desktop bounds in global boxels (y grows upward from the main monitor's
+-- bottom-left). Falls back to the FlyWithLua screen globals in the harnesses.
+local function cxui_screen_bounds()
+    if type(XPLMGetScreenBoundsGlobal) == "function" then
+        local ok, l, t, r, b = pcall(XPLMGetScreenBoundsGlobal)
+        if ok and tonumber(l) and tonumber(t)
+            and tonumber(r) and tonumber(b) then
+            return l, t, r, b
+        end
+    end
+    local w = tonumber(SCREEN_WIDTH) or 1920
+    local h = tonumber(SCREEN_HIGHT) or 1080
+    return 0, h, w, 0
+end
+
+-- Keep at least a header-sized strip of the window on the desktop. A panel
+-- dragged fully off screen makes X-Plane clip the ImGui viewport, and a
+-- clipped viewport is exactly where a builder can end up with no current
+-- ImGui window while it is still issuing buttons.
+function cxui_clamp_geometry(l, t, r, b)
+    local sl, st, sr, sb = cxui_screen_bounds()
+    local w, h = r - l, t - b
+    if w <= 0 then w = 240 end
+    if h <= 0 then h = 240 end
+    local keep_x = math.min(120, w)
+    local keep_y = math.min(26, h)
+    local min_l, max_l = sl - (w - keep_x), sr - keep_x
+    local min_t, max_t = sb + keep_y, st
+    if l < min_l then l = min_l end
+    if l > max_l then l = max_l end
+    if t < min_t then t = min_t end
+    if t > max_t then t = max_t end
+    return l, t, l + w, t - h
+end
+
 local function cxui_header(wnd)
     if type(imgui) ~= "table" then return end
     local title = tostring(CXUI.titles[wnd] or "")
@@ -313,64 +353,86 @@ local function cxui_header(wnd)
     if cxui_push_color("Text", CXUI.color.muted) then colors = colors + 1 end
     local font = cxui_push_font(CXUI.font.small)
 
-    if #title > 32 then title = title:sub(1, 31) .. "..." end
-    if type(imgui.Button) == "function" then
-        imgui.Button(title .. "###cxui_header_" .. tostring(wnd),
-                     math.max(60, avail - 30), 20)
-    end
-
-    -- Drag: while the header button is held, move the native window by the
-    -- mouse delta. Position changes are queued and applied by
-    -- cxui_flush_native() after the builder returns (native window calls
-    -- inside a builder are what crashed ImGui::ButtonEx on 2026-12-01).
-    local active = false
-    if type(imgui.IsItemActive) == "function" then
-        local ok, v = pcall(imgui.IsItemActive)
-        active = ok and v == true
-    end
-    if active then
-        local mx, my = 0, 0
-        if type(imgui.GetMousePos) == "function" then
-            local ok, px, py = pcall(imgui.GetMousePos)
-            if ok then mx, my = tonumber(px) or 0, tonumber(py) or 0 end
+    -- The drawing itself runs protected: a single failing ImGui primitive must
+    -- not leave the style/font stack pushed for every later window, and the
+    -- dispatcher's pcall cannot restore it. The pops below always run.
+    local ok_draw, err_draw = pcall(function()
+        if #title > 32 then title = title:sub(1, 31) .. "..." end
+        if type(imgui.Button) == "function" then
+            imgui.Button(title .. "###cxui_header_" .. tostring(wnd),
+                         math.max(60, avail - 30), 20)
         end
-        local last = CXUI.drag_last[wnd]
-        if last and type(float_wnd_get_geometry) == "function" then
-            -- Native boxels vs ImGui units: on a scaled display the two can
-            -- differ by the backing scale. Detect a 2x/0.5x mismatch once.
-            local scale = 1
-            if type(float_wnd_get_dimensions) == "function"
-                and type(imgui.GetWindowSize) == "function" then
-                local okn, nw = pcall(float_wnd_get_dimensions, wnd)
-                local oki, iw = pcall(imgui.GetWindowSize)
-                if okn and oki and tonumber(nw) and tonumber(iw) and iw > 0 then
-                    local r = nw / iw
-                    if r > 1.5 or r < 0.67 then scale = r end
+
+        -- Drag: while the header button is held, queue an absolute window geometry
+        -- derived from the geometry captured when the drag started. The native call
+        -- (float_wnd_set_geometry) is applied by cxui_flush_native() after the
+        -- builder returns, because touching a window from inside its own builder
+        -- invalidates ImGui's current window and crashed ImGui::ButtonEx.
+        local active = false
+        if type(imgui.IsItemActive) == "function" then
+            local ok, v = pcall(imgui.IsItemActive)
+            active = ok and v == true
+        end
+        if active then
+            local mx, my = 0, 0
+            if type(imgui.GetMousePos) == "function" then
+                local ok, px, py = pcall(imgui.GetMousePos)
+                if ok then mx, my = tonumber(px) or 0, tonumber(py) or 0 end
+            end
+            local drag = CXUI.drag_last[wnd]
+            if not drag and type(float_wnd_get_geometry) == "function" then
+                local ok, l, t, r, b = pcall(float_wnd_get_geometry, wnd)
+                if ok and tonumber(l) and tonumber(t)
+                    and tonumber(r) and tonumber(b) then
+                    drag = { mx = mx, my = my, l = l, t = t, r = r, b = b }
+                    CXUI.drag_last[wnd] = drag
                 end
             end
-            local dx, dy = (mx - last[1]) * scale, (my - last[2]) * scale
-            if dx ~= 0 or dy ~= 0 then
-                local ok, l, top = pcall(float_wnd_get_geometry, wnd)
-                if ok and tonumber(l) then
+            if drag then
+                -- Native boxels vs ImGui units: on a scaled display the two can
+                -- differ by the backing scale. Detect a 2x/0.5x mismatch once.
+                local scale = 1
+                if drag.scale == nil then
+                    drag.scale = 1
+                    if type(float_wnd_get_dimensions) == "function"
+                        and type(imgui.GetWindowSize) == "function" then
+                        local okn, nw = pcall(float_wnd_get_dimensions, wnd)
+                        local oki, iw = pcall(imgui.GetWindowSize)
+                        if okn and oki and tonumber(nw) and tonumber(iw) and iw > 0 then
+                            local ratio = nw / iw
+                            if ratio > 1.5 or ratio < 0.67 then drag.scale = ratio end
+                        end
+                    end
+                end
+                scale = drag.scale or 1
+                local dx, dy = (mx - drag.mx) * scale, (my - drag.my) * scale
+                if math.abs(dx) >= 1 or math.abs(dy) >= 1 then
+                    -- ImGui mouse y grows downward, window geometry is y-up.
+                    local l, t, r, b = cxui_clamp_geometry(
+                        drag.l + dx, drag.t - dy, drag.r + dx, drag.b - dy)
                     CXUI.deferred_moves[#CXUI.deferred_moves + 1] =
-                        { wnd = wnd, x = l + dx, y = top + dy }
+                        { wnd = wnd, l = l, t = t, r = r, b = b }
                 end
             end
+        else
+            CXUI.drag_last[wnd] = nil
         end
-        CXUI.drag_last[wnd] = { mx, my }
-    else
-        CXUI.drag_last[wnd] = nil
-    end
 
-    if type(imgui.SameLine) == "function" then imgui.SameLine() end
-    local close = false
-    if type(imgui.Button) == "function" then
-        close = imgui.Button("X###cxui_close_" .. tostring(wnd), 22, 20)
+        if type(imgui.SameLine) == "function" then imgui.SameLine() end
+        local close = false
+        if type(imgui.Button) == "function" then
+            close = imgui.Button("X###cxui_close_" .. tostring(wnd), 22, 20)
+        end
+        if close then
+            -- Close = hide. Never float_wnd_destroy(): the handle would dangle and
+            -- the panel could not be reopened without recreating the window.
+            CXUI.deferred_close[#CXUI.deferred_close + 1] = wnd
+        end
+        if type(imgui.Separator) == "function" then imgui.Separator() end
+    end)
+    if not ok_draw then
+        logMsg("Citation X Suite: window chrome failed: " .. tostring(err_draw))
     end
-    if close then
-        CXUI.deferred_close[#CXUI.deferred_close + 1] = wnd
-    end
-    if type(imgui.Separator) == "function" then imgui.Separator() end
 
     cxui_pop_font(font)
     cxui_pop_color(colors)
@@ -382,6 +444,7 @@ end
 -- every suite window through one dispatcher so the kit always knows when a
 -- builder is active and can defer visibility changes until it has returned.
 function cxui_dispatch_build(wnd, x, y)
+    if CXUI.dead[wnd] then return end
     local name = CXUI.builders[wnd]
     local fn = type(name) == "string" and _G[name] or nil
     if type(fn) ~= "function" then return end
@@ -399,15 +462,17 @@ function cxui_dispatch_build(wnd, x, y)
 end
 
 function cxui_dispatch_close(wnd)
+    -- Only reached when FlyWithLua itself destroys the native window (script
+    -- reload, or an aircraft change tearing windows down). The suite never
+    -- calls float_wnd_destroy(), so every close button arrives here through
+    -- the deferred hide path below instead.
     local name = CXUI.oncloses[wnd]
     CXUI.builders[wnd] = nil
     CXUI.oncloses[wnd] = nil
     CXUI.titles[wnd] = nil
+    CXUI.dead[wnd] = true
     CXUI.drag_last[wnd] = nil
-    CXUI.in_builder = false
 
-    -- A queued hide for a window the user just closed is stale. FlyWithLua
-    -- forbids using that handle after close, so drop it here.
     local q = CXUI.deferred_visibility
     for i = #q, 1, -1 do
         if q[i].wnd == wnd then table.remove(q, i) end
@@ -427,10 +492,36 @@ function cxui_dispatch_close(wnd)
     end
 end
 
+-- Hide a window and tell its panel, so the panel's own enabled flag follows
+-- the close. No native window is ever freed, which keeps the handle valid and
+-- makes reopen a plain show.
+function cxui_hide(wnd, notify)
+    if not wnd then return end
+    CXUI.drag_last[wnd] = nil
+    if CXUI.dead[wnd] then return end
+    if type(float_wnd_set_visible) == "function" then
+        local ok, err = pcall(float_wnd_set_visible, wnd, 0)
+        if not ok then
+            logMsg("Citation X Suite: hide failed: " .. tostring(err))
+            return
+        end
+    end
+    if notify ~= true then return end
+    local name = CXUI.oncloses[wnd]
+    if type(name) ~= "string" then return end
+    local fn = _G[name]
+    if type(fn) == "function" then
+        local ok, err = pcall(fn, wnd)
+        if not ok then
+            logMsg("Citation X Suite: close callback " .. name .. " failed: " .. tostring(err))
+        end
+    end
+end
+
 -- Flushed by do_every_frame, which ImGuiKit registers before any panel loads.
--- No native window is ever hidden, moved or destroyed while a builder is still
--- on the Lua stack. Dragging the custom header and the header's close button
--- both queue their native calls here.
+-- No native window is ever hidden or moved while a builder is still on the Lua
+-- stack. Dragging the custom header and the header's close button both queue
+-- their native calls here.
 function cxui_flush_visibility()
     if CXUI.in_builder then return end
     local q = CXUI.deferred_visibility
@@ -438,7 +529,7 @@ function cxui_flush_visibility()
     CXUI.deferred_visibility = {}
     if type(float_wnd_set_visible) ~= "function" then return end
     for _, item in ipairs(q) do
-        if item.wnd then
+        if item.wnd and not CXUI.dead[item.wnd] then
             local ok, err = pcall(float_wnd_set_visible, item.wnd, item.on and 1 or 0)
             if not ok then
                 logMsg("Citation X Suite: deferred visibility failed: " .. tostring(err))
@@ -453,10 +544,11 @@ function cxui_flush_native()
     local moves = CXUI.deferred_moves
     if #moves > 0 then
         CXUI.deferred_moves = {}
-        if type(float_wnd_set_position) == "function" then
+        if type(float_wnd_set_geometry) == "function" then
             for _, m in ipairs(moves) do
-                if m.wnd and m.x and m.y then
-                    pcall(float_wnd_set_position, m.wnd, m.x, m.y)
+                if m.wnd and m.l and m.t and m.r and m.b
+                    and not CXUI.dead[m.wnd] then
+                    pcall(float_wnd_set_geometry, m.wnd, m.l, m.t, m.r, m.b)
                 end
             end
         end
@@ -466,16 +558,15 @@ function cxui_flush_native()
     if #closes > 0 then
         CXUI.deferred_close = {}
         for _, wnd in ipairs(closes) do
-            cxui_dispatch_close(wnd)
-            if type(float_wnd_destroy) == "function" then
-                pcall(float_wnd_destroy, wnd)
-            end
+            cxui_hide(wnd, true)
         end
     end
 end
 
 -- Creates an ImGui floating window and returns it. The real builder/onclose
 -- names stay in CXUI maps; FlyWithLua receives the two dispatchers above.
+-- x/y are top-left offsets from the desktop corner, as the panels have always
+-- passed them; the global geometry is derived from the screen bounds.
 function cxui_create_window(w, h, title, builder, onclose, x, y)
     if SUPPORTS_FLOATING_WINDOWS == false then
         logMsg("Citation X Suite: this FlyWithLua has no floating windows")
@@ -497,14 +588,18 @@ function cxui_create_window(w, h, title, builder, onclose, x, y)
     if type(float_wnd_set_onclose) == "function" then
         float_wnd_set_onclose(wnd, "cxui_dispatch_close")
     end
-    if x ~= nil and y ~= nil and type(float_wnd_set_position) == "function" then
+    if x ~= nil and y ~= nil and type(float_wnd_set_geometry) == "function" then
+        local sl, st = cxui_screen_bounds()
+        local l, t = sl + x, st - y
+        pcall(float_wnd_set_geometry, wnd, l, t, l + w, t - h)
+    elseif x ~= nil and y ~= nil and type(float_wnd_set_position) == "function" then
         float_wnd_set_position(wnd, x, y)
     end
     return wnd
 end
 
 function cxui_show(wnd, on)
-    if not wnd then return end
+    if not wnd or CXUI.dead[wnd] then return end
     if CXUI.in_builder then
         CXUI.deferred_visibility[#CXUI.deferred_visibility + 1] =
             { wnd = wnd, on = (on == true) }
@@ -512,6 +607,14 @@ function cxui_show(wnd, on)
     end
     if type(float_wnd_set_visible) ~= "function" then return end
     float_wnd_set_visible(wnd, on == true and 1 or 0)
+end
+
+-- Bring a window forward without letting a stale handle reach X-Plane.
+function cxui_front(wnd)
+    if not wnd or CXUI.dead[wnd] then return end
+    if type(float_wnd_bring_to_front) == "function" then
+        float_wnd_bring_to_front(wnd)
+    end
 end
 
 if type(do_every_frame) == "function" then

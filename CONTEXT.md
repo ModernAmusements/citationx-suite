@@ -1,6 +1,61 @@
 # FlyWithLua / Citation X Suite — session context
 
-Last updated: 2026-12-04
+Last updated: 2026-12-05
+
+## 2026-12-05 — window-lifecycle crash, load view, PS4 yoke/rudder feel
+
+The pilot reported (1) X-Plane crashing when a suite panel was closed or dragged
+and (2) every panel appearing on load, plus (3) the DualShock stick and rudder
+feeling nothing like a yoke/pedals.
+
+**Crash.** Two macOS reports both ended in `ImGui::ButtonEx` /
+`impl_Button` with a null `g.CurrentWindow` (`0xce`), called from
+`FlyWithLuaWindow::buildInterface` -> `ImgWindow::updateImgui`. The old kit
+called `float_wnd_destroy()` from the close button and moved windows with
+`float_wnd_set_position()` while a builder was still active. `float_wnd_destroy`
+only *schedules* destruction (`setIsCmdVisible(1); setVisible(false)`) for the
+flight loop and leaves the Lua lightuserdata dangling, so the next
+`float_wnd_set_visible`/`set_position` on it is a use-after-free; touching a
+window from inside any builder invalidates ImGui's current window mid-button.
+The current kit therefore has a **permanent handle** contract:
+
+- every panel window is created once and only hidden/shown (`cxui_show`);
+- `float_wnd_destroy()` is never called — a close is `cxui_hide()`, which hides
+  and then runs the panel's `*_on_close` so its enabled flag follows;
+- drag uses `float_wnd_set_geometry` with the geometry captured at drag start
+  (y-up global boxels, clamped to `XPLMGetScreenBoundsGlobal`), never
+  `set_position` with top-left maths;
+- every native call (move/hide) is queued and flushed from
+  `cxui_flush_native()` in `do_every_frame`, only when no builder is active;
+- `cxui_header` pops its font/style pushes even if a draw primitive throws.
+
+The panel `*_on_close` functions no longer nil their window handle, and
+`*_create_window` returns the existing handle, so reopening is a plain show.
+`FailureTrainer` and `FlightInstructor` no longer create a second window at the
+bottom of the file (they call `qrh_create_window()` / `fi_create_window()`).
+
+**Load view.** Only `CitationX_01_ControlCenter.lua` opens at load. The hub and
+EFB used to call their toggle on load; those blocks are gone, so
+`CONFIG.status_enabled` / `EFB_CONFIG.panel_enabled` stay false until the pilot
+uses the Control Center rows or the commands. The HUD is unchanged.
+
+**PS4 feel.** `CitationX_MasterSuite.lua` now reads the mapped yaw axis
+(`joy_mapped_axis_value` index 3, `joy_mapped_axis_avail` index 3), binds
+`sim/joystick/yoke_heading_ratio` and
+`sim/operation/override/override_joystick_heading`, and shapes all three axes:
+deadzone -> expo -> frame-rate-independent lag (`ease_axis`, tau in seconds,
+release 60 % of the time constant). Pitch/roll use `CONFIG.smoothing_tau` and
+stop at the full stop; yaw has its own gentler curve and `yaw_gain = 0.90`, so
+full stick stops short of the rudder stop like real pedal travel. The yaw
+override is only taken when X-Plane reports a real yaw axis (otherwise the
+sim's auto-coordination stays on). A one-second hold covers the DS4
+re-enumerating between USB and Bluetooth instead of releasing every second.
+The AXIS MONITOR now prints the commanded yoke values.
+
+Tests updated: `tests/smoke_control_center.lua` asserts hide-not-destroy and
+handle reuse, `tests/smoke_hud_toggles.lua` asserts the hub stays closed at
+load, `tests/smoke_mastersuite.lua` covers the rudder curve and the hardware
+hold, and the geometry mock records y-up `set_geometry`.
 
 ### 2026-12-04 — new pilot-painted fuselage installed
 

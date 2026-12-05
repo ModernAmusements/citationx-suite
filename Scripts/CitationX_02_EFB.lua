@@ -446,8 +446,9 @@ function efb_create_window()
 end
 
 function efb_on_close(wnd)
+    -- Hide only: the window handle stays valid so the tablet reopens with a show.
     local _ = wnd
-    efb_wnd = nil
+    EFB_CONFIG.panel_enabled = false
 end
 
 function efb_toggle_panel(on)
@@ -455,9 +456,7 @@ function efb_toggle_panel(on)
     EFB_CONFIG.panel_enabled = (on == true)
     if EFB_CONFIG.panel_enabled then efb_create_window() end
     cxui_show(efb_wnd, EFB_CONFIG.panel_enabled)
-    if EFB_CONFIG.panel_enabled and type(float_wnd_bring_to_front) == "function" then
-        float_wnd_bring_to_front(efb_wnd)
-    end
+    if EFB_CONFIG.panel_enabled then cxui_front(efb_wnd) end
     efb_log("EFB " .. (EFB_CONFIG.panel_enabled and "ON" or "OFF"))
 end
 
@@ -537,10 +536,5 @@ add_macro("Citation X Suite: EFB checklist", "efb_toggle_panel(true) efb_set_pag
 add_macro("Citation X Suite: EFB AviTab", "efb_toggle_panel(true) efb_set_page('avitab')")
 
 efb_create_window()
--- An aircraft reload destroys the floating window and leaves the tablet
--- hidden; open it with the aircraft so the EFB is there on load.
-if PLANE_ICAO == "C750" and type(cxui_create_window) == "function" then
-    efb_toggle_panel(true)
-end
 do_often("efb_aircraft_guard()")
 efb_log("EFB loaded (6 apps)")

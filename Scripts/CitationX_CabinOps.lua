@@ -337,8 +337,8 @@ function cab_aircraft_guard()
 end
 
 function cab_on_close(wnd)
+    -- Hide only: the handle stays valid, so the panel reopens with a show.
     local _ = wnd
-    cab_wnd = nil
     cab_closed = true
     CAB_CONFIG.panel_enabled = false
 end
@@ -440,7 +440,7 @@ logMsg("Cabin & Ground Ops loaded")
 do_every_frame("cab_frame()")
 
 -- Create the ImGui window once. It starts hidden; the hub / Control Center
--- toggle opens it, and the aircraft guard hides it off the C750. A native close
--- destroys it, so cab_create_window() also handles reopening.
+-- toggle opens it, and the aircraft guard hides it off the C750. Closing hides
+-- it without destroying it, so the handle stays reusable.
 cab_create_window()
 do_often("cab_aircraft_guard()")

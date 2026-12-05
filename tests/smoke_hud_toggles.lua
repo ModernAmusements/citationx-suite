@@ -99,11 +99,10 @@ assert(loadfile(script))()
 check(type(SUITE_MODULES) == "table", "SUITE_MODULES exists")
 check(type(SUITE_STYLE) == "table", "SUITE_STYLE exists")
 
--- ---------- the hub opens itself for the C750 -------------------------------
--- A Developer -> Reload Aircraft (or a cold start) re-initialises FlyWithLua and
--- destroys every floating window, so the suite opens its hub on load instead of
--- leaving the screen empty until the pilot finds the Control Center row.
-check(CONFIG.status_enabled == true, "the hub opens on load for the C750")
+-- ---------- only the Control Center is on screen at load --------------------
+-- The hub stays closed until the pilot opens it from the Control Center's
+-- SUITE HUB row (or CitationXSuite/toggle_status).
+check(CONFIG.status_enabled == false, "the hub stays closed on load for the C750")
 check(CONFIG.axis_monitor == false, "axis monitor starts hidden")
 check(CONFIG.flow_tab == "control", "the hub starts on the CONTROL page")
 check(type(citationx_set_flow_tab) == "function", "the FLOWS page has a public tab switch")
@@ -126,8 +125,8 @@ for i = 1, #SUITE_MODULES do
   if m.state() == "ON" then on_at_load[#on_at_load + 1] = m.key end
 end
 table.sort(on_at_load)
-check(#on_at_load == 2 and on_at_load[1] == "status" and on_at_load[2] == "wheel",
-  "only the hub and wheel rows start ON",
+check(#on_at_load == 1 and on_at_load[1] == "wheel",
+  "only the wheel row starts ON (the hub starts hidden)",
   table.concat(on_at_load, ","))
 
 -- ---------- the duplicate cockpit readouts must not come back ----------

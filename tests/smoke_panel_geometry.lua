@@ -45,13 +45,14 @@ for _, wnd in ipairs(M.windows) do
   M.check(wnd.w > 200 and wnd.h > 200,
     "window has sane dimensions: " .. tostring(wnd.title),
     tostring(wnd.w) .. "x" .. tostring(wnd.h))
-  local x, y = wnd.x or 0, wnd.y or 0
-  M.check(x >= 0 and y >= 0,
+  local l, t, r, b = float_wnd_get_geometry(wnd)
+  -- Global geometry: y grows upward, so the top edge is t and the bottom b.
+  M.check(l >= 0 and t <= 1440 and r >= 0 and b >= 0,
     "window origin is on screen: " .. tostring(wnd.title),
-    x .. "," .. y)
-  M.check(x + (wnd.w or 0) <= 2560 and y + (wnd.h or 0) <= 1440,
+    string.format("%d,%d", l, t))
+  M.check(r <= 2560 and b >= 0 and t <= 1440,
     "window fits inside the screen: " .. tostring(wnd.title),
-    (x + (wnd.w or 0)) .. "," .. (y + (wnd.h or 0)))
+    string.format("%d,%d", r, b))
 end
 
 local expected_titles = {

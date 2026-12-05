@@ -55,6 +55,13 @@ function float_wnd_create(w, h, decoration, use_imgui)
 end
 function float_wnd_set_title(wnd, title) wnd.title = title end
 function float_wnd_set_position(wnd, x, y) wnd.x, wnd.y = x, y end
+function float_wnd_get_dimensions(wnd) return wnd.w, wnd.h end
+function float_wnd_get_geometry(wnd)
+  local l = wnd.l or 100
+  local t = wnd.t or 700
+  return l, t, l + (wnd.w or 0), t - (wnd.h or 0)
+end
+function float_wnd_set_geometry(wnd, l, t, r, b) wnd.l, wnd.t, wnd.r, wnd.b = l, t, r, b end
 function float_wnd_set_imgui_builder(wnd, name) wnd.builder = name end
 function float_wnd_set_onclose(wnd, name) wnd.onclose = name end
 function float_wnd_set_visible(wnd, on) wnd.visible = on end
@@ -147,7 +154,10 @@ check(wnd.builder == "cxui_dispatch_build", "shared ImGui builder is registered"
 check(wnd.onclose == "cxui_dispatch_close", "shared close dispatcher is registered", wnd.onclose)
 check(CXUI.builders[wnd] == "cc_on_build", "Control Center builder is mapped", CXUI.builders[wnd])
 check(CXUI.oncloses[wnd] == "cc_on_close", "Control Center close callback is mapped", CXUI.oncloses[wnd])
-check(type(wnd.x) == "number" and wnd.y > 24, "window is placed on screen", tostring(wnd.y))
+check(type(wnd.l) == "number" and type(wnd.t) == "number"
+  and wnd.r - wnd.l == 360 and wnd.t - wnd.b == 480,
+  "window is placed on screen with its own size",
+  tostring(wnd.l) .. "," .. tostring(wnd.t))
 check(wnd.visible == 1 or wnd.visible == true, "window is visible on the C750",
   tostring(wnd.visible))
 check(type(often_cb) == "string" and often_cb:find("cc_aircraft_guard", 1, true) ~= nil,
@@ -325,19 +335,23 @@ check(wnd.visible == 1 or wnd.visible == true, "window returns with the Citation
   tostring(wnd.visible))
 
 -- ------------------------------------------------------------- close/reopen --
+-- A close hides the window and keeps the handle: float_wnd_destroy() frees the
+-- native window asynchronously and leaves the Lua handle dangling, which is the
+-- crash this suite no longer takes.
+local nwin = #windows
 cc_on_close(wnd)
-check(wnd ~= nil, "close callback does not destroy the window twice")
+check(#windows == nwin, "close callback does not create a second window", #windows)
 cc_open()
-check(#windows == 2 and windows[2] ~= wnd, "cc_open recreates a closed window")
-check(windows[2].builder == "cxui_dispatch_build", "reopened window gets the shared builder")
-check(CXUI.builders[windows[2]] == "cc_on_build", "reopened window maps to the Control Center builder")
-check(windows[2].front == true, "reopened window is brought to the front")
+check(#windows == nwin, "cc_open reuses the hidden window", #windows)
+check(wnd.visible == 1 or wnd.visible == true, "cc_open shows the same window", tostring(wnd.visible))
+check(wnd.front == true, "reopened window is brought to the front")
+check(CXUI.builders[wnd] == "cc_on_build", "reopened window keeps its builder mapping")
 
 -- ---------------------------------------------------------------- chrome ----
 -- The suite replaces X-Plane's native title bar with its own header: a
--- title/drag button and a close button. Closing queues a destroy for the next
+-- title/drag button and a close button. Closing queues a hide for the next
 -- frame instead of touching the native window from inside a builder.
-local cw = windows[2]
+local cw = wnd
 reset_capture()
 cxui_dispatch_build(cw, 0, 0)
 local has_header, has_close = false, false
@@ -352,8 +366,42 @@ click_target = "cxui_close_" .. tostring(cw)
 cxui_dispatch_build(cw, 0, 0)
 check(#CXUI.deferred_close == 1, "close click is queued, not applied in the builder")
 cxui_flush_native()
-check(cw.destroyed == true, "flush destroys the native window")
-check(CXUI.builders[cw] == nil, "flush dispatches the close callback")
+check(cw.visible == 0 or cw.visible == false, "flush hides the native window", tostring(cw.visible))
+check(cw.destroyed == nil, "close never destroys the native window")
+check(CXUI.dead[cw] == nil, "a hidden window is not marked dead")
+check(CXUI.builders[cw] == "cc_on_build", "hidden window keeps its builder")
+
+-- ------------------------------------------------------------------ drag ----
+-- Dragging the custom header queues an absolute y-up geometry and never calls
+-- the native API from inside the builder. A far drag is clamped so a strip of
+-- the header stays reachable instead of the window being lost off screen.
+imgui.IsItemActive = function() return true end
+imgui.GetMousePos = function() return 0, 0 end
+CXUI.drag_last[cw] = nil
+cxui_dispatch_build(cw, 0, 0)
+local l0, t0 = cw.l, cw.t
+imgui.GetMousePos = function() return 40, 15 end
+cxui_dispatch_build(cw, 0, 0)
+check(#CXUI.deferred_moves >= 1, "drag queues a geometry move")
+check(cw.l == l0 and cw.t == t0, "drag is not applied inside the builder")
+CXUI.deferred_moves = {}
+cxui_dispatch_build(cw, 0, 0)
+cxui_flush_native()
+check(cw.l == l0 + 40 and cw.t == t0 - 15,
+  "flush applies the dragged position (ImGui y down -> geometry y up)",
+  tostring(cw.l) .. "," .. tostring(cw.t))
+
+CXUI.drag_last[cw] = nil
+imgui.GetMousePos = function() return 0, 0 end
+cxui_dispatch_build(cw, 0, 0)
+imgui.GetMousePos = function() return 0, 5000 end
+cxui_dispatch_build(cw, 0, 0)
+cxui_flush_native()
+check(cw.t >= 26 and cw.t <= 1440 and cw.l == l0 + 40,
+  "an off-screen drag keeps the header strip reachable",
+  tostring(cw.l) .. "," .. tostring(cw.t))
+imgui.IsItemActive = function() return false end
+CXUI.drag_last[cw] = nil
 
 print("")
 if fails == 0 then

@@ -152,8 +152,8 @@ function cc_aircraft_guard()
 end
 
 function cc_on_close(wnd)
+    -- Hide only. The kit keeps the native window alive, so cc_open() reuses it.
     local _ = wnd
-    cc_wnd = nil
     cc_closed = true
 end
 
@@ -161,9 +161,7 @@ function cc_open()
     cc_closed = false
     if cc_wnd then
         cxui_show(cc_wnd, true)
-        if type(float_wnd_bring_to_front) == "function" then
-            float_wnd_bring_to_front(cc_wnd)
-        end
+        cxui_front(cc_wnd)
         return
     end
     local sh = tonumber(SCREEN_HIGHT) or 1440
@@ -173,9 +171,7 @@ function cc_open()
         "Citation X Control Center", "cc_on_build", "cc_on_close", 24, y)
     if cc_wnd then
         cxui_show(cc_wnd, true)
-        if type(float_wnd_bring_to_front) == "function" then
-            float_wnd_bring_to_front(cc_wnd)
-        end
+        cxui_front(cc_wnd)
     end
 end
 

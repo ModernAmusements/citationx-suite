@@ -98,9 +98,14 @@ function M.setup(opts)
   function float_wnd_destroy() end
   function float_wnd_get_dimensions(wnd) return wnd.w, wnd.h end
   function float_wnd_get_geometry(wnd)
+    if wnd.l then return wnd.l, wnd.t, wnd.r, wnd.b end
     return wnd.x or 0, wnd.y or 0, (wnd.x or 0) + (wnd.w or 0), (wnd.y or 0) - (wnd.h or 0)
   end
-  function float_wnd_set_geometry(wnd, l, t, r, b) wnd.x, wnd.y = l, t end
+  -- Global geometry is y-up: (l,t) is the top-left corner, (r,b) the bottom-right.
+  function float_wnd_set_geometry(wnd, l, t, r, b)
+    wnd.x, wnd.y = l, t
+    wnd.l, wnd.t, wnd.r, wnd.b = l, t, r, b
+  end
   function float_wnd_set_resizing_limits() end
 
   -- Minimal XPLM stubs (some scripts bind datarefs through the raw API when
