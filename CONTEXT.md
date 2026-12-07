@@ -1,6 +1,28 @@
 # FlyWithLua / Citation X Suite — session context
 
-Last updated: 2026-12-05
+Last updated: 2026-12-07
+
+## 2026-12-07 — root fuselage v2 (pilot art, 8K)
+
+The pilot supplied `citation-x-fusulage-2.png` (4096², atlas-aligned, fully
+opaque) and asked for it at the **root** texture, upscaled, labelled **v2**.
+Installed:
+
+- `objects/fuselage_wing/fuselage.png` — 4096 → **8192** Lanczos, RGBA;
+- `objects/fuselage_wing/fuselage.dds` — 8192 DXT5, matching the PNG (decode
+  RMSE 0.003 against the PNG). The previous pair is kept as
+  `fuselage.png.bak-v1-20261207` / `fuselage.dds.bak-v1-20261207`.
+- The right-hand fuselage island is authored mirrored, so the 2026-12-04 text
+  fix was reapplied before the upscale: the lower island's `LUFTWAFFE`,
+  `GAF ✠ 012` and the fin `012` are flipped in place. Side renders read
+  correctly; the horizontal-stabiliser underside `GAF` is still mirrored
+  (known nit, only visible from below).
+- **`Luftwaffe` is still the selected livery**, and its
+  `liveries/Luftwaffe/objects/fuselage_wing/*` overrides the root textures.
+  The new root art is only visible with a livery that has no fuselage
+  override; porting v2 into Luftwaffe is a separate step.
+- No Lua change; reload art with `CitationXSuite/reload_art` or
+  Developer → Reload Aircraft.
 
 ## 2026-12-05 — window-lifecycle crash, load view, PS4 yoke/rudder feel
 

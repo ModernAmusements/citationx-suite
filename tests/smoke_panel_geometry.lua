@@ -82,6 +82,9 @@ CAB_CONFIG.panel_enabled = true
 TRAINER_CONFIG.panel_enabled = true
 EFB_CONFIG.panel_enabled = true
 FI_CONFIG.panel_enabled = true
+-- The master switch is off by default; the geometry harness still has to draw
+-- the window, so turn it on for the fits-and-style checks.
+FI_CONFIG.enabled = true
 
 local panels = {
   { builder = "cc_on_build",               title = "Control Center",  ids = { "cc_status", "cc_hide" } },

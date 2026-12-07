@@ -115,6 +115,23 @@ assert(loadfile("Scripts/CitationX_InstructorWatch.lua"))()
 check(type(FI_CONFIG) == "table", "FI_CONFIG exists")
 check(type(FI_STYLE) == "table", "FI_STYLE exists")
 check(FI_CONFIG.panel_enabled == false, "instructor panel is hidden at load; the Control Center opens it")
+check(FI_CONFIG.enabled == false, "master switch is OFF at load (pilot request 2026-12-07)")
+check(WATCH_CONFIG.enabled == false, "setup watcher is OFF by default")
+
+-- With the master switch off nothing may open the panel or grade a lesson.
+fi_toggle_panel(true)
+check(FI_CONFIG.panel_enabled == false, "disabled instructor refuses to open")
+ImgCap.reset()
+fi_on_build(nil, 0, 0)
+check(#ImgCap.text == 0 and #ImgCap.buttons == 0, "disabled instructor draws nothing")
+
+-- Every remaining check exercises the code itself, so switch it back on here.
+-- The script skips its do_every_frame() registration while disabled, so the
+-- harness has to register the frame callback the same way FlyWithLua would.
+FI_CONFIG.enabled = true
+WATCH_CONFIG.enabled = true
+watch_start()
+do_every_frame("fi_frame()")
 
 -- A realistic loaded aeroplane: 35,733 lb, most of it fuel and payload.
 fi_weight_kg, fi_fuel_kg, fi_payload_kg = 16208, 3040, 1400

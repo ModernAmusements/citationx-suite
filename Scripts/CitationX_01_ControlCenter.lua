@@ -16,7 +16,19 @@
 
 CC = {
     window_w = 360,
-    window_h = 480,
+    -- 620 keeps the new SIM TIME block visible without a scrollbar; the old
+    -- 480 was sized before that block existed.
+    window_h = 620,
+
+    -- SIM TIME: the values X-Plane's sim_speed dataref takes. 0 is the sim's
+    -- own pause, 1 is realtime; anything above 1 also fast-forwards the clock.
+    time_steps = {
+        { label = "PAUSE", n = 0, w = 70 },
+        { label = "1X",    n = 1, w = 52 },
+        { label = "2X",    n = 2, w = 52 },
+        { label = "4X",    n = 4, w = 52 },
+        { label = "8X",    n = 8, w = 52 },
+    },
 
     panels = {
         { key = "status",     label = "SUITE HUB" },
@@ -32,6 +44,18 @@ CC = {
     },
 }
 
+-- The instructor is off by default (FI_CONFIG.enabled = false), so its row is
+-- not drawn at all while the master switch says so.
+local function cc_panels()
+    local list = {}
+    for _, item in ipairs(CC.panels) do
+        local hidden = item.key == "instructor"
+            and type(fi_is_disabled) == "function" and fi_is_disabled()
+        if not hidden then list[#list + 1] = item end
+    end
+    return list
+end
+
 local cc_wnd = nil
 local cc_closed = false
 
@@ -46,9 +70,14 @@ local function cc_find_module(key)
     return nil
 end
 
+-- State strings are cached for a quarter second by the kit (they are labels,
+-- not instruments) and invalidated the instant this panel changes one.
 local function cc_state(key)
     local m = cc_find_module(key)
     if not m then return "ABSENT" end
+    if type(cxui_state_cached) == "function" then
+        return cxui_state_cached("mod_" .. key, m.state)
+    end
     local ok, text = pcall(m.state)
     if not ok or type(text) ~= "string" then return "ABSENT" end
     return text
@@ -56,7 +85,12 @@ end
 
 local function cc_set_module(key, on)
     local m = cc_find_module(key)
-    if m and type(m.set) == "function" then m.set(on == true) end
+    if m and type(m.set) == "function" then
+        m.set(on == true)
+        if type(cxui_state_invalidate) == "function" then
+            cxui_state_invalidate("mod_" .. key)
+        end
+    end
 end
 
 local function cc_toggle_module(key)
@@ -68,6 +102,9 @@ local function cc_toggle_module(key)
         local on = false
         if type(m.get) == "function" then on = (m.get() == true) end
         m.set(not on)
+    end
+    if type(cxui_state_invalidate) == "function" then
+        cxui_state_invalidate("mod_" .. key)
     end
 end
 
@@ -83,11 +120,56 @@ local function cc_run_action(key)
 end
 
 -- ---------------------------------------------------------------- ROW PAINT --
+-- Rows are as wide as the window: cxui_row sizes the label to fill everything
+-- the state pill does not need, so there is no dead strip to the right of the
+-- state and no gutter between the two halves.
+local CC_ROW_W = nil   -- resolved per draw from the window width
+
 local function cc_row(item)
     if cxui_row(item.label, cc_state(item.key), "cc_" .. item.key,
-                nil, CXUI.label_w, CXUI.state_w) then
+                CC_ROW_W, CXUI.label_w, CXUI.state_w) then
         cc_toggle_module(item.key)
     end
+end
+
+local function cc_sameline()
+    if type(cxui_sameline) == "function" then
+        cxui_sameline()
+    elseif type(imgui) == "table" and type(imgui.SameLine) == "function" then
+        imgui.SameLine()
+    end
+end
+
+-- Time speed controls. They forward to CitationX_MasterSuite.lua (loaded after
+-- this file), which owns the single writable binding of sim/time/sim_speed.
+local function cc_time_section()
+    local speed = 1
+    if type(citationx_sim_speed_get) == "function" then
+        local ok, v = pcall(citationx_sim_speed_get)
+        if ok and type(v) == "number" then speed = math.floor(v + 0.5) end
+    end
+    cxui_section("SIM TIME")
+    for i, step in ipairs(CC.time_steps) do
+        if i > 1 then cc_sameline() end
+        local col = (speed == step.n) and CXUI.color.active or nil
+        if cxui_button(step.label .. "###cc_time_" .. step.n,
+                step.w, CXUI.row_h, col) then
+            if type(citationx_sim_speed_set) == "function" then
+                citationx_sim_speed_set(step.n)
+            end
+        end
+    end
+    local label = (speed == 0) and "TIME: PAUSED" or ("TIME: " .. speed .. "x")
+    local actual = nil
+    if type(citationx_sim_speed_actual) == "function" then
+        local ok, v = pcall(citationx_sim_speed_actual)
+        if ok and type(v) == "number" then actual = v end
+    end
+    if actual and actual > 0.05 then
+        label = label .. string.format("  (actual %.2fx)", actual)
+    end
+    cxui_text(label, "small",
+        (speed ~= 1) and CXUI.color.active or CXUI.color.muted)
 end
 
 local function cc_action_button(item, w)
@@ -113,12 +195,20 @@ function cc_on_build(wnd, x, y)
     if type(imgui.Separator) == "function" then imgui.Separator() end
     cxui_spacing()
 
+    -- Resolve the real content width every frame: the window has a vertical
+    -- scrollbar once the SIM TIME block is present, and a row wider than the
+    -- content region hides its right edge under the scrollbar.
+    CC_ROW_W = cxui_avail_w(CC.window_w - 2 * CXUI.margin)
+
     cxui_section("PANELS")
-    for _, item in ipairs(CC.panels) do cc_row(item) end
+    for _, item in ipairs(cc_panels()) do cc_row(item) end
 
     cxui_spacing()
     cxui_section("DIAGNOSTICS")
     for _, item in ipairs(CC.diagnostics) do cc_row(item) end
+
+    cxui_spacing()
+    cc_time_section()
 
     cxui_spacing()
     cxui_section("SHORTCUTS")

@@ -211,18 +211,112 @@ function cxui_button(label, w, h, col)
     return clicked == true
 end
 
+function cxui_sameline()
+    if type(imgui) == "table" and type(imgui.SameLine) == "function" then
+        imgui.SameLine()
+    end
+end
+
+-- Width the current window can really use, scrollbar included. Rows that use a
+-- configured constant (446 - margins) overflow into the scrollbar as soon as
+-- the content grows, which is how a full-width row ends up with its right edge
+-- under the scrollbar - unclickable, and it looks like a broken hit box.
+-- Returns the fallback when the binding is unavailable (test harnesses).
+function cxui_avail_w(fallback)
+    if type(imgui) ~= "table" or type(imgui.GetContentRegionAvail) ~= "function" then
+        return fallback
+    end
+    local ok, w = pcall(imgui.GetContentRegionAvail)
+    if ok and type(w) == "number" and w > 80 then return w end
+    return fallback
+end
+
 -- A clickable label + coloured state pill on one line (the hub's row pattern).
+--
+-- w is AUTHORITATIVE when given: the label absorbs exactly what the pill does
+-- not use, minus the 8 px horizontal ItemSpacing cxui_begin_style() pushes, so
+-- label + gutter + pill == w. The previous version accepted w and ignored it,
+-- drawing a fixed 210 px label: every row was shorter than its window, and the
+-- leftover strip of window surface looked clickable but did nothing. That was
+-- the pilot's "the click zones of the buttons are buggy" (2026-12-07).
+local ROW_GAP = 8
+
 function cxui_row(label, state, id, w, label_w, state_w)
-    local lw = label_w or CXUI.label_w
     local sw = state_w or CXUI.state_w
+    local lw
+    if w then
+        lw = math.max(60, w - sw - ROW_GAP)
+    else
+        lw = label_w or CXUI.label_w
+    end
     local clicked = cxui_button(label .. "###" .. id, lw, CXUI.row_h)
-    if type(imgui.SameLine) == "function" then imgui.SameLine() end
+    cxui_sameline()
     local pushed = cxui_push_color("Text", cxui_status_color(state))
     if cxui_button(tostring(state) .. "###" .. id .. "_state", sw, CXUI.row_h) then
         clicked = true
     end
     cxui_pop_color(pushed and 1 or 0)
     return clicked
+end
+
+-- ------------------------------------------------------------ STATE CACHE ---
+-- Panel rows ask their module for a state string every frame, and every state()
+-- formats a string. Four refreshes a second is plenty for a label and keeps the
+-- per-frame path free of pcall + string.format churn. The cache is disabled
+-- when no sim clock is available (test harnesses), so a click still updates the
+-- row on the very next frame there.
+local sim_time_ref = nil
+
+function cxui_now()
+    if sim_time_ref == nil then
+        if type(XPLMFindDataRef) == "function" then
+            sim_time_ref = XPLMFindDataRef("sim/time/total_running_time_sec") or false
+        else
+            sim_time_ref = false
+        end
+    end
+    if sim_time_ref and type(XPLMGetDataf) == "function" then
+        local ok, v = pcall(XPLMGetDataf, sim_time_ref)
+        if ok and type(v) == "number" then return v end
+    end
+    return nil
+end
+
+CXUI.cache = {}
+
+function cxui_state_cached(id, read, ttl)
+    local now = cxui_now()
+    if not now or now <= 0 or type(read) ~= "function" then
+        local ok, text = pcall(read)
+        if ok and type(text) == "string" then return text end
+        return "ABSENT"
+    end
+    local e = CXUI.cache[id]
+    if e and (now - e.t) < (ttl or 0.25) then return e.text end
+    local ok, text = pcall(read)
+    if not ok or type(text) ~= "string" then text = "ABSENT" end
+    CXUI.cache[id] = { t = now, text = text }
+    return text
+end
+
+-- Same window, for a non-string value (used by the flow rows' progress).
+function cxui_value_cached(id, read, ttl)
+    local now = cxui_now()
+    if not now or now <= 0 or type(read) ~= "function" then return read() end
+    local e = CXUI.cache[id]
+    if e and (now - e.t) < (ttl or 0.25) then return e.value end
+    local ok, v = pcall(read)
+    if not ok then v = nil end
+    CXUI.cache[id] = { t = now, value = v }
+    return v
+end
+
+function cxui_state_invalidate(id)
+    if id ~= nil then
+        CXUI.cache[id] = nil
+    else
+        CXUI.cache = {}
+    end
 end
 
 -- Section headings carry the primary neon orange; the hairline stays grey.

@@ -94,6 +94,10 @@ CONFIG = {
 
     -- Opt-in diagnostics ----------------------------------------------------
     axis_monitor           = false,
+    -- 1 Hz line in Log.txt: FPS, frame period and which suite panels are up.
+    -- Off by default (a log write per second is exactly the kind of cost this
+    -- suite avoids); switch it on from a script to aim an optimisation.
+    perf_log               = false,
 
     -- Textures --------------------------------------------------------------
     -- The cycler drives X-Plane's own next_livery / prev_livery commands, so
@@ -161,6 +165,16 @@ dataref("ias_kts",     "sim/flightmodel/position/indicated_airspeed", "readonly"
 dataref("pitch_deg",   "sim/flightmodel/position/theta", "readonly")
 dataref("roll_deg",    "sim/flightmodel/position/phi", "readonly")
 dataref("citationx_sim_time", "sim/time/total_running_time_sec", "readonly")
+
+-- Sim time speed (added 2026-12-07 for the Control Center's SIM TIME block).
+-- One owner only: this is the single writable binding of sim_speed in the suite.
+-- 0 = the sim's own pause, 1 = realtime, 2/4/8 = fast forward. The actual rate
+-- accounts for frame rate, so the panel shows it next to the request.
+dataref("citationx_sim_speed", "sim/time/sim_speed", "writable")
+dataref("citationx_sim_speed_actual", "sim/time/sim_speed_actual", "readonly")
+
+-- Perf instrumentation, read only when CONFIG.perf_log is on.
+dataref("citationx_frame_period", "sim/time/framerate_period", "readonly")
 
 -- Mapped (post-assignment) axes, which is what the pilot's stick/pedals
 -- actually command. joy_mapped_axis_value is indexed by the joystick function
@@ -426,6 +440,7 @@ SUITE_MODULES = {
         end,
         state = function()
             if type(FI_CONFIG) ~= "table" then return "ABSENT" end
+            if FI_CONFIG.enabled == false then return "DISABLED" end
             return FI_CONFIG.panel_enabled and "ON" or "OFF"
         end,
     },
@@ -697,6 +712,24 @@ local function flow_all_done(key)
     return true
 end
 
+-- Marks per flow in one pass (the row used to call flow_all_done plus a second
+-- loop over every step, every frame).
+local function flow_marks(key)
+    local flow = flow_by_key(key)
+    if not flow then return 0, 0 end
+    local marks = 0
+    for i = 1, #flow.steps do
+        if flow_step_done(key, i) then marks = marks + 1 end
+    end
+    return marks, #flow.steps
+end
+
+local function flow_marks_reset(key)
+    if type(cxui_state_invalidate) == "function" then
+        cxui_state_invalidate("flow_" .. tostring(key))
+    end
+end
+
 local function flow_step_check(key, i)
     local flow = flow_by_key(key)
     if not flow then return false end
@@ -713,6 +746,7 @@ function citationx_flow_poll()
     if flow_step_check(key, i) then
         flow_state.done[key] = flow_state.done[key] or {}
         flow_state.done[key][i] = true
+        flow_marks_reset(key)
     end
 end
 
@@ -761,6 +795,7 @@ function citationx_flow_next()
     local i = flow_step_index(key)
     flow_state.done[key] = flow_state.done[key] or {}
     flow_state.done[key][i] = true
+    flow_marks_reset(key)
     if i < #flow.steps then
         flow_state.step[key] = i + 1
     else
@@ -782,6 +817,7 @@ function citationx_flow_reset()
     local key = flow_current_key()
     flow_state.step[key] = 1
     flow_state.done[key] = {}
+    flow_marks_reset(key)
     toast("FLOW RESET")
 end
 
@@ -825,6 +861,26 @@ local function ease_axis(current, target, tau, dt)
     if alpha > 1.0 then alpha = 1.0 end
     if alpha < 0.0 then alpha = 0.0 end
     return current + alpha * (target - current)
+end
+
+-- Opt-in 1 Hz instrumentation. Reads only bindings that already exist; writes
+-- one Log.txt line so a "the panel is laggy" report can be tied to a frame
+-- period and to which windows were actually open at the time.
+local function perf_log_line()
+    local period = tonumber(citationx_frame_period) or 0
+    local fps = (period > 0) and (1.0 / period) or 0
+    local open = {}
+    for _, m in ipairs(SUITE_MODULES) do
+        local ok, state = pcall(m.state)
+        if ok and type(state) == "string" and state ~= "OFF" and state ~= "ABSENT"
+           and state ~= "DISABLED" then
+            open[#open + 1] = m.key .. "=" .. state
+        end
+    end
+    logMsg(string.format(
+        "Citation X perf: %.0f fps (%.2f ms)%s",
+        fps, period * 1000.0,
+        (#open > 0) and ("  open: " .. table.concat(open, " ")) or "  no panels open"))
 end
 
 local function write_log_line(now)
@@ -1099,6 +1155,45 @@ function citationx_sim_hud_toggle()
     toast_state("SIM HUD", (tonumber(citationx_hud_on) or 0) > 0)
 end
 
+-- ------------------------------------------------------------- SIM TIME ----
+-- The Control Center's SIM TIME block is the only place that writes
+-- sim/time/sim_speed. Steps are the simulator's own: 0 (paused), 1, 2, 4, 8.
+local SIM_SPEED_STEPS = { 0, 1, 2, 4, 8 }
+local SIM_SPEED_MAX   = 8
+
+function citationx_sim_speed_get()
+    return math.floor((tonumber(citationx_sim_speed) or 1) + 0.5)
+end
+
+function citationx_sim_speed_set(n)
+    n = math.floor((tonumber(n) or 1) + 0.5)
+    if n < 0 then n = 0 end
+    if n > SIM_SPEED_MAX then n = SIM_SPEED_MAX end
+    citationx_sim_speed = n
+    if n == 0 then
+        toast("SIM TIME: PAUSED")
+    else
+        toast("SIM TIME: " .. n .. "X")
+    end
+end
+
+function citationx_sim_speed_actual()
+    return tonumber(citationx_sim_speed_actual) or 0.0
+end
+
+-- Step through the same list, so the command and the buttons never disagree.
+function citationx_sim_speed_step(dir)
+    local now = citationx_sim_speed_get()
+    local idx = 2
+    for i, v in ipairs(SIM_SPEED_STEPS) do
+        if v == now then idx = i end
+    end
+    idx = idx + ((dir or 1) < 0 and -1 or 1)
+    if idx < 1 then idx = 1 end
+    if idx > #SIM_SPEED_STEPS then idx = #SIM_SPEED_STEPS end
+    citationx_sim_speed_set(SIM_SPEED_STEPS[idx])
+end
+
 -- -------------------------------------------------------- SUITE CONTROL -----
 function citationx_set_status(on)
     CONFIG.status_enabled = (on == true)
@@ -1142,6 +1237,12 @@ end
 function citationx_set_axis_monitor(on)
     CONFIG.axis_monitor = (on == true)
     toast_state("AXIS MONITOR", CONFIG.axis_monitor)
+end
+
+-- Perf log: one Log.txt line per second while it is on (see perf_log_line).
+function citationx_set_perf_log(on)
+    CONFIG.perf_log = (on == true)
+    toast_state("PERF LOG", CONFIG.perf_log)
 end
 
 -- Textures ---------------------------------------------------------------
@@ -1485,6 +1586,7 @@ function citationx_frame()
     if now - last_tick_time >= 1.0 then
         last_tick_time = now
         write_log_line(now)
+        if CONFIG.perf_log then perf_log_line() end
         maybe_start_emergency()
     end
 
@@ -1532,22 +1634,35 @@ local function hub_tab(label, key, w)
 end
 
 local function hub_module_row(m, w)
-    local text = tostring(m.state())
+    local text
+    if type(cxui_state_cached) == "function" then
+        text = cxui_state_cached("mod_" .. m.key, m.state)
+    else
+        text = tostring(m.state())
+    end
     if cxui_row(m.label, text, "hub_" .. m.key, w,
             CXUI.label_w, CXUI.state_w) then
         -- Exactly the old row behaviour: cycle actions fire, toggles invert.
         if m.cycle then m.set(true) else m.set(not m.get()) end
+        if type(cxui_state_invalidate) == "function" then
+            cxui_state_invalidate("mod_" .. m.key)
+        end
     end
 end
 
 local function hub_flow_row(f, i, active, w)
-    local done_all = flow_all_done(f.key)
-    local marks = 0
-    for s = 1, #f.steps do
-        if flow_step_done(f.key, s) then marks = marks + 1 end
+    local marks, total
+    if type(cxui_value_cached) == "function" then
+        local p = cxui_value_cached("flow_" .. f.key, function()
+            local m, n = flow_marks(f.key)
+            return { marks = m, total = n }
+        end)
+        if type(p) == "table" then marks, total = p.marks, p.total end
     end
+    if marks == nil then marks, total = flow_marks(f.key) end
+    local done_all = total > 0 and marks >= total
     local label = string.format("%d. %s", i, f.label)
-    local state = done_all and "DONE" or string.format("%d/%d", marks, #f.steps)
+    local state = done_all and "DONE" or string.format("%d/%d", marks, total)
 
     -- Orange = the visible flow, green = a completed flow, grey/plain otherwise.
     local col = active and CXUI.color.active
@@ -1586,6 +1701,9 @@ function citationx_on_build(wnd, x, y)
     if PLANE_ICAO ~= "C750" then return end
     if type(cxui_begin_style) ~= "function" then return end
     local style = cxui_begin_style()
+    -- Real content width per frame (scrollbar-aware). HUB_W - 48 was a guess
+    -- that left a dead strip on the right of every row.
+    local RW = cxui_avail_w(HUB_W - 48)
 
     cxui_text("CITATION X")
     cxui_text("MASTER SUITE 3.0", "small", CXUI.color.accent)
@@ -1602,7 +1720,7 @@ function citationx_on_build(wnd, x, y)
         cxui_section("PROCEDURES")
         local flow = flow_by_key(flow_current_key())
         for i, f in ipairs(CONFIG.flows) do
-            hub_flow_row(f, i, f.key == flow.key, HUB_W - 48)
+            hub_flow_row(f, i, f.key == flow.key, RW)
         end
 
         cxui_section("CURRENT STEP")
@@ -1637,7 +1755,7 @@ function citationx_on_build(wnd, x, y)
     else
         cxui_section("MODULES")
         for _, m in ipairs(SUITE_MODULES) do
-            hub_module_row(m, HUB_W - 48)
+            hub_module_row(m, RW)
         end
     end
 
@@ -1911,6 +2029,33 @@ create_command("CitationXSuite/taxi_light_toggle",
     "CitationX Suite: taxi light toggle", "citationx_taxi_light()", "", "")
 create_command("CitationXSuite/landing_lights_toggle",
     "CitationX Suite: both landing lights toggle", "citationx_landing_lights()", "", "")
+
+-- Sim time speed. Same values as the Control Center's SIM TIME block; the
+-- buttons and these commands share citationx_sim_speed_set().
+create_command("CitationXSuite/sim_speed_up",
+    "CitationX Suite: sim time faster (1x/2x/4x/8x)",
+    "citationx_sim_speed_step(1)", "", "")
+create_command("CitationXSuite/sim_speed_down",
+    "CitationX Suite: sim time slower (8x/4x/2x/1x/pause)",
+    "citationx_sim_speed_step(-1)", "", "")
+create_command("CitationXSuite/sim_speed_reset",
+    "CitationX Suite: sim time back to 1x",
+    "citationx_sim_speed_set(1)", "", "")
+create_command("CitationXSuite/sim_speed_pause",
+    "CitationX Suite: pause the sim (speed 0)",
+    "citationx_sim_speed_set(0)", "", "")
+
+add_macro("CitationX Suite: sim time faster", "citationx_sim_speed_step(1)")
+add_macro("CitationX Suite: sim time slower", "citationx_sim_speed_step(-1)")
+add_macro("CitationX Suite: sim time 1x", "citationx_sim_speed_set(1)")
+add_macro("CitationX Suite: pause sim", "citationx_sim_speed_set(0)")
+
+create_command("CitationXSuite/perf_log_toggle",
+    "CitationX Suite: toggle the 1 Hz frame-time log",
+    "citationx_set_perf_log(not (type(CONFIG) == 'table' and CONFIG.perf_log))",
+    "", "")
+add_macro("CitationX Suite: frame-time log",
+    "citationx_set_perf_log(not (type(CONFIG) == 'table' and CONFIG.perf_log))")
 
 add_macro("CitationX Suite: previous aircraft texture", "citationx_texture_prev()")
 add_macro("CitationX Suite: preview emergency warning", "citationx_test_emergency()")

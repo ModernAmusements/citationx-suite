@@ -40,6 +40,12 @@
 -- ============================================================================
 
 FI_CONFIG = {
+    -- MASTER SWITCH (2026-12-07, pilot request "disable the flight instructor").
+    -- false = the instructor costs nothing: fi_frame() returns immediately, the
+    -- window is never shown, the Control Center drops its row and the setup
+    -- watcher stops writing CSV rows. The window, lessons and commands stay
+    -- loaded so flipping this one line brings it back.
+    enabled       = false,
     -- Hidden at load: the ImGui Control Center opens the lesson list. The hub
     -- row and the macro still toggle it, and hiding it abandons the run.
     panel_enabled = false,
@@ -1333,7 +1339,10 @@ function fi_menu()
 end
 
 function fi_toggle_panel(on)
-    if on == nil then
+    if FI_CONFIG.enabled == false then
+        fi_toast("FLIGHT INSTRUCTOR DISABLED")
+        return
+    end    if on == nil then
         FI_CONFIG.panel_enabled = not FI_CONFIG.panel_enabled
     else
         FI_CONFIG.panel_enabled = (on == true)
@@ -1353,6 +1362,12 @@ function fi_toggle_panel(on)
         cxui_front(fi_wnd)
     end
     fi_toast("FLIGHT INSTRUCTOR: " .. (FI_CONFIG.panel_enabled and "ON" or "OFF"))
+end
+
+-- Read by the Control Center: when the master switch is off the instructor row
+-- is not drawn at all, so there is nothing to press that cannot work.
+function fi_is_disabled()
+    return type(FI_CONFIG) == "table" and FI_CONFIG.enabled == false
 end
 
 -- FlyWithLua keeps scripts loaded across aircraft changes. Hide the ImGui
@@ -1466,6 +1481,7 @@ function fi_snapshot()
 end
 
 function fi_frame()
+    if FI_CONFIG.enabled == false then return end
     inst_is_c750 = (PLANE_ICAO == "C750")
     -- Do not grade (or leave a lesson's failure injected) on another aircraft.
     if FI_CONFIG.require_c750 and not inst_is_c750 then
@@ -1799,6 +1815,7 @@ function fi_on_build(wnd, x, y)
     local _x = x
     local _y = y
     if PLANE_ICAO ~= "C750" then return end
+    if FI_CONFIG.enabled == false then return end
     if FI_CONFIG.panel_enabled == false then return end
     if type(imgui) ~= "table" then return end
 
@@ -1868,8 +1885,11 @@ add_macro("Citation X Instructor: lesson list", "fi_menu()")
 fi_load_progress()
 fi_reset_run(nil)
 logMsg("Citation X Flight Instructor loaded ("
-    .. tostring(#FI_LESSONS) .. " graded lessons)")
-do_every_frame("fi_frame()")
+    .. tostring(#FI_LESSONS) .. " graded lessons, "
+    .. (FI_CONFIG.enabled and "ENABLED" or "DISABLED by FI_CONFIG.enabled") .. ")")
+if FI_CONFIG.enabled then
+    do_every_frame("fi_frame()")
+end
 do_on_exit("fi_save_progress()")
 
 -- Create the ImGui window once. It starts hidden; the Control Center / hub

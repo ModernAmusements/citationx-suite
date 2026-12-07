@@ -17,10 +17,17 @@
 --
 --  Delete this file, or set WATCH_CONFIG.enabled = false, when you are done.
 --  It binds only read-only datarefs, so it cannot quarantine another script.
+--
+--  2026-12-07: turned OFF. The pilot asked for the instructor to be disabled,
+--  so this diagnostic no longer opens/writes/closes a CSV file every second
+--  (it cost a file handle + a 28-field format per second, on every aircraft,
+--  whether or not the instructor panel was open). Set enabled = true to get
+--  the log back; watch_log() also refuses to write while FI_CONFIG.enabled is
+--  false in CitationX_FlightInstructor.lua.
 -- ============================================================================
 
 WATCH_CONFIG = {
-    enabled  = true,
+    enabled  = false,
     max_rows = 20000,   -- about 5.5 hours at 1 Hz
 }
 
@@ -48,7 +55,7 @@ local function watch_path()
     return (SCRIPT_DIRECTORY or "") .. "CitationX_InstructorWatch.csv"
 end
 
-local function watch_start()
+function watch_start()
     local fh = io.open(watch_path(), "w")
     if not fh then
         watch.failed = true
@@ -67,6 +74,7 @@ function watch_log()
     -- Only while the instructor is actually on screen, and only in the C750.
     if PLANE_ICAO ~= "C750" then return end
     if type(FI_CONFIG) ~= "table" or not FI_CONFIG.panel_enabled then return end
+    if FI_CONFIG.enabled == false then return end
 
     local lat, lon = wx_lat or 0, wx_lon or 0
     local note = ""

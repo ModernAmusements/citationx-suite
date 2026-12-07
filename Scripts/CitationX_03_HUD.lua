@@ -307,11 +307,30 @@ local function chud_text(x, y, text, size, col)
     f(x, y, s)
 end
 
+-- measure_string is a font metric query, not a draw, and the HUD asks for the
+-- same handful of strings ("100", "FL350", axis labels) frame after frame.
+-- Memoise it; the table is bounded so no unusual value can grow it.
+local chud_measure_cache = {}
+local chud_measure_count = 0
+local CHUD_MEASURE_MAX = 512
+
 local function chud_measure(text, size)
-    local name = "Helvetica_" .. tostring(size or 12)
-    local ok, w = pcall(measure_string, tostring(text or ""), name)
-    if ok and type(w) == "number" then return w end
-    return #tostring(text or "") * ((size or 12) * 0.62)
+    local s = tostring(text or "")
+    local sz = tonumber(size) or 12
+    local key = sz .. "\0" .. s
+    local hit = chud_measure_cache[key]
+    if hit then return hit end
+    local w = nil
+    if type(measure_string) == "function" then
+        local ok, v = pcall(measure_string, s, "Helvetica_" .. tostring(sz))
+        if ok and type(v) == "number" then w = v end
+    end
+    if not w then w = #s * (sz * 0.62) end
+    if chud_measure_count < CHUD_MEASURE_MAX then
+        chud_measure_cache[key] = w
+        chud_measure_count = chud_measure_count + 1
+    end
+    return w
 end
 
 local function chud_text_right(x, y, text, size, col)

@@ -155,7 +155,7 @@ check(wnd.onclose == "cxui_dispatch_close", "shared close dispatcher is register
 check(CXUI.builders[wnd] == "cc_on_build", "Control Center builder is mapped", CXUI.builders[wnd])
 check(CXUI.oncloses[wnd] == "cc_on_close", "Control Center close callback is mapped", CXUI.oncloses[wnd])
 check(type(wnd.l) == "number" and type(wnd.t) == "number"
-  and wnd.r - wnd.l == 360 and wnd.t - wnd.b == 480,
+  and wnd.r - wnd.l == 360 and wnd.t - wnd.b == 620,
   "window is placed on screen with its own size",
   tostring(wnd.l) .. "," .. tostring(wnd.t))
 check(wnd.visible == 1 or wnd.visible == true, "window is visible on the C750",
@@ -305,6 +305,39 @@ reset_capture()
 click_target = "cc_action_livery"
 cc_on_build(wnd, 0, 0)
 check(textures_cycled == 1, "TEXTURE shortcut cycles the livery")
+
+-- --------------------------------------------------------------- sim time ----
+-- The pilot asked for a time speed-up on the main panel. The buttons must only
+-- forward to CitationX_MasterSuite.lua, the single owner of sim/time/sim_speed,
+-- so the dataref is never double-bound.
+reset_capture()
+local speed_set = nil
+citationx_sim_speed_get = function() return 1 end
+citationx_sim_speed_set = function(n) speed_set = n end
+click_target = "cc_time_4"
+cc_on_build(wnd, 0, 0)
+check(speed_set == 4, "SIM TIME 4X forwards the new sim speed", tostring(speed_set))
+local time_buttons = 0
+for _, btn in ipairs(captured.buttons) do
+  if btn.label:find("###cc_time_", 1, true) then time_buttons = time_buttons + 1 end
+end
+check(time_buttons == 5, "SIM TIME exposes PAUSE/1X/2X/4X/8X", time_buttons)
+citationx_sim_speed_get, citationx_sim_speed_set = nil, nil
+
+-- Rows must fill the content width exactly: the label takes what the state
+-- pill does not need, minus the 8 px gutter. A row wider than that leaves a
+-- dead strip inside the window that looks clickable but does nothing.
+local label_w, pill_w = nil, nil
+for _, btn in ipairs(captured.buttons) do
+  if btn.label:find("###cc_realism", 1, true) and not btn.label:find("_state", 1, true) then
+    label_w = btn.w
+  elseif btn.label:find("###cc_realism_state", 1, true) then
+    pill_w = btn.w
+  end
+end
+check(label_w == 400 - pill_w - 8,
+  "row label width = content width - pill - gutter",
+  tostring(label_w) .. "+" .. tostring(pill_w))
 
 -- -------------------------------------------------- deferred visibility ----
 -- Hiding a window from inside its own ImGui builder must not call the native
