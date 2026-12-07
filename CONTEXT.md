@@ -12,6 +12,9 @@ Installed:
 - `objects/fuselage_wing/fuselage.dds` — 8192 DXT5, matching the PNG (decode
   RMSE 0.003 against the PNG). The previous pair is kept as
   `fuselage.png.bak-v1-20261207` / `fuselage.dds.bak-v1-20261207`.
+- The aircraft-selection icon and thumb were regenerated from the new art;
+  the 2022 pair is kept as `Cessna_CitationX_icon11.png.bak-v1-20261207` /
+  `Cessna_CitationX_icon11_thumb.png.bak-v1-20261207`.
 - The right-hand fuselage island is authored mirrored, so the 2026-12-04 text
   fix was reapplied before the upscale: the lower island's `LUFTWAFFE`,
   `GAF ✠ 012` and the fin `012` are flipped in place. Side renders read
