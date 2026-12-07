@@ -27,6 +27,63 @@ Installed:
 - No Lua change; reload art with `CitationXSuite/reload_art` or
   Developer → Reload Aircraft.
 
+## 2026-12-07 — panel round: instructor off, sim time, ground ops, click zones, lag
+
+The pilot's list was "first the panel": disable the Flight Instructor, add time
+speed-up to the main panel, fix the click zones, add more ground ops, and
+reduce panel lag. All five landed; the root fuselage v2 install is the section
+above.
+
+- **Instructor off.** `FI_CONFIG.enabled = false` is the single master switch
+  (`CitationX_FlightInstructor.lua`); `fi_frame()`, `fi_on_build()` and
+  `fi_toggle_panel()` return early, the Control Center row is hidden, and the
+  `do_every_frame("fi_frame()")` registration is skipped. Files, commands and
+  the lesson code stay loaded, so re-enabling is one line. `fi_is_disabled()`
+  is the read-side test. `WATCH_CONFIG.enabled = false` in
+  `CitationX_InstructorWatch.lua`; `watch_start()` is global so the smoke test
+  can restart it.
+- **Sim time.** `CitationX_MasterSuite.lua` is the only owner of
+  `sim/time/sim_speed`: `citationx_sim_speed_get/set/actual/step`, the
+  `SIM_SPEED_STEPS = {0,1,2,4,8}` list, and
+  `CitationXSuite/sim_speed_up|down|reset|pause` + four macros. The Control
+  Center's SIM TIME block only calls those functions; it shows
+  PAUSE/1X/2X/4X/8X plus the actual rate. **Never bind `sim/time/sim_speed` in
+  a second script** — the third-party `Scripts/Sim_Rate.lua` uses
+  `sim/time/ground_speed_flt` and must not be touched.
+- **Click zones.** `cxui_row` now treats its `w` argument as authoritative:
+  label width = `w - state pill - 8` (`ROW_GAP`), so label + gap + pill fill the
+  row. `cxui_avail_w(fallback)` returns the real
+  `imgui.GetContentRegionAvail()`; the Control Center grew to 360×620 and uses
+  it per frame so rows never run under the scrollbar. This was the "click zones
+  of the buttons are buggy" report: the old fixed 210 px label left a dead strip
+  of window that looked clickable.
+- **Ground ops.** `CitationX_CabinOps.lua` gained `cab_gs`
+  (`sim/flightmodel/position/groundspeed`), `cab_ground_gate(max_kts)` (wheels
+  down and below `ground_max_kts = 25`; pushback below
+  `pushback_max_kts = 3`), and `JETWAY / STAIRS`, `REMOVE CHOCKS`,
+  `GROUND HANDLING WINDOW`, `STOP PUSHBACK` rows. Pushback has three headings
+  (`sim/ground_ops/pushback_left|straight|right`) plus stop. Jetway state is
+  remembered in Lua because no airport reliably exposes a readable
+  "jetway attached" dataref. The GPU request now has a 20 s handshake: it is
+  cleared when the Citation X shows external power, or cancelled with a toast.
+  Window is 430×640. Commands: `CabinOps/toggle_jetway`,
+  `CabinOps/remove_chocks`, `CabinOps/ground_window`,
+  `CabinOps/pushback_left|straight|right|stop`, plus macros.
+- **Lag.** `CitationX_00_ImGuiKit.lua` caches module state strings for 0.25 s
+  (`cxui_state_cached`, `cxui_value_cached`, `cxui_state_invalidate`; disabled
+  when no sim clock, so tests still update instantly). The Control Center and
+  the hub invalidate on every click. Flow progress is one pass (`flow_marks`)
+  instead of `flow_all_done` + a second loop, cached the same way. The HUD
+  memoises `measure_string` (512 entries). Opt-in `CONFIG.perf_log` /
+  `CitationXSuite/perf_log_toggle` writes one 1 Hz
+  `Citation X perf: ... fps ... open: ...` line to Log.txt; `perf_log` is off
+  by default.
+
+Tests: `smoke_control_center.lua` 87 checks (620, SIM TIME forwarding, row
+width), `smoke_instructor.lua` master-switch defaults + re-enable path,
+`smoke_panel_geometry.lua` 379 checks with FI enabled for the drawings.
+`probe_load_order.lua`: 204 bindings, 0 load failures, 0 binding problems.
+
 ## 2026-12-05 — window-lifecycle crash, load view, PS4 yoke/rudder feel
 
 The pilot reported (1) X-Plane crashing when a suite panel was closed or dragged
